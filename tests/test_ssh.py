@@ -141,7 +141,9 @@ class SFTPTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        # Paramiko expands "~" anywhere in IdentityFile. Resolve Windows 8.3
+        # aliases such as RUNNER~1 before writing the temporary SSH config.
+        self.base = Path(self.temp.name).resolve()
         self.server_root = self.base / "server"
         self.profiles = self.server_root / "profiles"
         self.profiles.mkdir(parents=True)
