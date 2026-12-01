@@ -10,15 +10,15 @@ Sign in to GitHub and open the latest successful run on `main` in [Windows build
 
 ## Quick start
 
-1. Run the EXE. In **Settings (设置)**, choose an existing writable profile directory and the local Codex root. The root defaults to `CODEX_HOME`, or `~/.codex` if unset. Keep the directories separate.
-2. Select **Add Profile (添加 Profile)** and import the complete `auth.json` for each account you want to use.
-3. Fully quit Codex, select a profile, and click **Switch account (切换到选中账号)**. Then reopen Codex. You can also switch from the tray menu.
+1. Run the EXE. In **Settings**, choose an existing writable profile directory and the local Codex root. The root defaults to `CODEX_HOME`, or `~/.codex` if unset. Keep the directories separate.
+2. Select **+ Add profile** and import the complete `auth.json` for each account you want to use.
+3. Fully quit Codex, select a profile, and click **Switch account**. Then reopen Codex. You can also switch from the tray menu.
 
-The app follows your system language and falls back to English. To change it, open **Settings (设置)** and choose **English** or **简体中文** under **Language (界面语言)**. Saving applies the change immediately.
+The app follows your system language and falls back to English. To switch between English and Simplified Chinese, open **Settings → Language**. Saving applies the change immediately.
 
-The app syncs at startup and every five minutes. It matches profiles by account ID and copies the newest credentials based on `last_refresh`. **Sync now (立即同步)** runs the same check on demand.
+The app syncs at startup and every five minutes. It matches profiles by account ID and copies the newest credentials based on `last_refresh`. **Sync now** runs the same check on demand.
 
-If local projects are missing after an account switch, fully quit Codex and use **Restore local projects (恢复本机项目)**. The app backs up the local project state before updating it.
+If local projects are missing after an account switch, fully quit Codex and use **Restore local projects**. The app backs up the local project state before updating it.
 
 ## Credential storage
 
