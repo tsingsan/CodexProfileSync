@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from core import SyncError, atomic_write, current_bytes
+from i18n import LANGUAGES, tr
 
 APP_NAME = "CodexProfileSync"
 LAUNCH_LABEL = "local.codexprofilesync.agent"
@@ -28,6 +29,7 @@ class Settings:
     sync_dir: str = ""
     codex_root: str = ""
     autostart: bool = True
+    language: str = "system"
 
     def __post_init__(self):
         if not self.codex_root:
@@ -42,11 +44,12 @@ class Settings:
             data = json.loads(path.read_text(encoding="utf-8"))
             if (not isinstance(data, dict) or not isinstance(data.get("sync_dir"), str)
                     or not isinstance(data.get("codex_root"), str)
-                    or not isinstance(data.get("autostart"), bool)):
+                    or not isinstance(data.get("autostart"), bool)
+                    or data.get("language", "system") not in LANGUAGES):
                 raise ValueError()
             return cls(**data)
         except (ValueError, TypeError):
-            raise SyncError("设置文件无效，请修复或移走应用配置目录中的 settings.json 后重新启动") from None
+            raise SyncError(tr("设置文件无效，请修复或移走应用配置目录中的 settings.json 后重新启动")) from None
 
     def save(self):
         directory = config_directory()
@@ -85,4 +88,4 @@ def set_autostart(enabled: bool):
         else:
             path.unlink(missing_ok=True)
     elif enabled:
-        raise SyncError("开机启动目前支持 Windows 和 macOS")
+        raise SyncError(tr("开机启动目前支持 Windows 和 macOS"))

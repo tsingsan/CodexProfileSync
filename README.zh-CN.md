@@ -13,6 +13,7 @@ Windows / macOS 多账号凭据同步托盘程序。使用 Python 3.12 与 PySid
 - Profile 同步目录可以是本地文件夹、`\\server\share\CodexProfiles` 这样的 SMB UNC 路径，或 `ssh://user@host:22/absolute/path/CodexProfiles` 这样的 SSH 远端目录。
 - Codex 根目录默认读取 `CODEX_HOME`，未设置时使用用户目录下的 `.codex`。程序操作该目录的 `auth.json`。
 - 默认勾选登录系统后自动启动，保存设置时生效。之后可在设置中关闭。
+- 界面默认跟随系统语言，其他语言使用英文。可在「设置 → 界面语言」选择简体中文或 English，保存后立即切换。
 
 点击「添加 Profile」，输入名称和完整 auth.json 文本，保存为同步目录中的 `名称.json`。同名文件会被拒绝，名称大小写视为相同。添加成功后可选中一行点击「切换到选中账号」，也可双击一行，或通过托盘右键菜单选择 Profile。
 
@@ -120,7 +121,7 @@ Windows 构建无法直接产出 macOS 可执行包。当前 macOS 实现已编�
 
 ## 设置与测试
 
-Windows 设置位于 `%APPDATA%/CodexProfileSync/settings.json`，macOS 位于 `~/Library/Application Support/CodexProfileSync/settings.json`。设置中仅保存两个目录和开机启动选项。开发和验证时可用 `CODEX_PROFILE_SYNC_CONFIG` 环境变量指定独立配置目录。
+Windows 设置位于 `%APPDATA%/CodexProfileSync/settings.json`，macOS 位于 `~/Library/Application Support/CodexProfileSync/settings.json`。设置保存两个目录、开机启动选项和界面语言。开发和验证时可用 `CODEX_PROFILE_SYNC_CONFIG` 环境变量指定独立配置目录。
 
 请将 Codex 根目录、Profile 同步目录和本机设置保存在源码仓库之外。提交代码时只选取源码、文档和使用虚拟凭据的测试，避免提交任何真实 Profile、`auth.json`、本机设置、项目状态备份或 SSH 私钥。真实凭据也不要贴到 GitHub Issue 或 Pull Request 中。
 

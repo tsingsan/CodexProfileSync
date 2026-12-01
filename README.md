@@ -12,7 +12,9 @@ Sign in to GitHub and open the latest successful run on `main` in [Windows build
 
 1. Run the EXE. In **Settings (设置)**, choose an existing writable profile directory and the local Codex root. The root defaults to `CODEX_HOME`, or `~/.codex` if unset. Keep the directories separate.
 2. Select **Add Profile (添加 Profile)** and import the complete `auth.json` for each account you want to use.
-3. Fully quit Codex, select a profile, and click **Switch to selected account (切换到选中账号)**. Then reopen Codex. You can also switch from the tray menu.
+3. Fully quit Codex, select a profile, and click **Switch account (切换到选中账号)**. Then reopen Codex. You can also switch from the tray menu.
+
+The app follows your system language and falls back to English. To change it, open **Settings (设置)** and choose **English** or **简体中文** under **Language (界面语言)**. Saving applies the change immediately.
 
 The app syncs at startup and every five minutes. It matches profiles by account ID and copies the newest credentials based on `last_refresh`. **Sync now (立即同步)** runs the same check on demand.
 

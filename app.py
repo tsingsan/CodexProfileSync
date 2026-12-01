@@ -4,19 +4,21 @@ import os
 import queue
 import sys
 import threading
+from contextvars import copy_context
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QObject, QTimer, Qt, Signal
+from PySide6.QtCore import QLocale, QLockFile, QObject, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QPushButton, QSystemTrayIcon, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from core import Auth, Store, SyncError
+from i18n import resolve_language, set_language, tr
 from settings import Settings, config_directory, set_autostart
 from ssh_storage import SSHTarget, is_ssh_path
 
@@ -30,24 +32,34 @@ class Worker(QObject):
         threading.Thread(target=self.run, daemon=True).start()
 
     def submit(self, kind, function):
-        self.jobs.put((kind, function))
+        self.jobs.put((copy_context(), kind, function))
 
     def run(self):
         while True:
-            kind, function = self.jobs.get()
+            context, kind, function = self.jobs.get()
             try:
-                result = function()
-                self.finished.emit(kind, result, "")
-            except SyncError as error:
-                self.finished.emit(kind, None, str(error))
-            except OSError as error:
-                # Never include file contents or arbitrary exception text in UI logs.
-                code = getattr(error, "winerror", None) or error.errno
-                self.finished.emit(kind, None, f"目录或文件访问失败（系统错误 {code}）。请检查权限、网络连接及 SMB 挂载状态")
-            except Exception:
-                self.finished.emit(kind, None, "操作失败，请检查配置后重试")
+                context.run(self.run_job, kind, function)
             finally:
                 self.jobs.task_done()
+
+    def run_job(self, kind, function):
+        try:
+            result = function()
+            self.finished.emit(kind, result, "")
+        except SyncError as error:
+            self.finished.emit(kind, None, str(error))
+        except OSError as error:
+            # Never include file contents or arbitrary exception text in UI logs.
+            code = getattr(error, "winerror", None) or error.errno
+            self.finished.emit(kind, None, tr(
+                "目录或文件访问失败（系统错误 {code}）。请检查权限、网络连接及 SMB 挂载状态", code=code))
+        except Exception:
+            self.finished.emit(kind, None, tr("操作失败，请检查配置后重试"))
+
+
+def ui_language(preference):
+    system = QLocale.system()
+    return resolve_language(preference, next(iter(system.uiLanguages()), system.name()))
 
 
 def app_icon():
@@ -68,28 +80,33 @@ def app_icon():
 class SettingsDialog(QDialog):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("目录与启动设置")
+        self.setWindowTitle(tr("目录与启动设置"))
         self.resize(640, 300)
         layout = QVBoxLayout(self)
-        intro = QLabel("选择保存所有 Profile 的同步目录，以及此设备的 Codex 根目录。")
+        intro = QLabel(tr("选择保存所有 Profile 的同步目录，以及此设备的 Codex 根目录。"))
         intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QFormLayout()
         self.sync = QLineEdit(settings.sync_dir)
-        self.sync.setPlaceholderText("本地 / UNC 路径，或 ssh://user@host:22/目录")
+        self.sync.setPlaceholderText(tr("本地 / UNC 路径，或 ssh://user@host:22/目录"))
         self.root = QLineEdit(settings.codex_root)
-        for title, field in (("Profile 同步目录", self.sync), ("Codex 根目录", self.root)):
+        for title, field in ((tr("Profile 同步目录"), self.sync), (tr("Codex 根目录"), self.root)):
             row = QHBoxLayout()
             row.addWidget(field)
-            button = QPushButton("浏览…")
+            button = QPushButton(tr("浏览…"))
             button.clicked.connect(lambda checked=False, target=field: self.browse(target))
             row.addWidget(button)
             form.addRow(title, row)
-        self.startup = QCheckBox("登录系统后自动启动，并驻留托盘")
+        self.language = QComboBox()
+        for key, label in (("system", tr("跟随系统")), ("en", "English"), ("zh-CN", "简体中文")):
+            self.language.addItem(label, key)
+        self.language.setCurrentIndex(self.language.findData(settings.language))
+        form.addRow(tr("界面语言"), self.language)
+        self.startup = QCheckBox(tr("登录系统后自动启动，并驻留托盘"))
         self.startup.setChecked(settings.autostart)
         form.addRow(self.startup)
         layout.addLayout(form)
-        hint = QLabel("每 5 分钟自动同步。支持本地、已挂载的 SMB，以及 ssh://user@host:22/绝对目录（也支持 SSH 别名）。SSH 使用 ~/.ssh/config、密钥或 agent；首次连接请先用系统 ssh 核对主机指纹。所有目录需已存在。")
+        hint = QLabel(tr("每 5 分钟自动同步。支持本地、已挂载的 SMB，以及 ssh://user@host:22/绝对目录（也支持 SSH 别名）。SSH 使用 ~/.ssh/config、密钥或 agent；首次连接请先用系统 ssh 核对主机指纹。所有目录需已存在。"))
         hint.setWordWrap(True)
         hint.setObjectName("muted")
         layout.addWidget(hint)
@@ -98,26 +115,26 @@ class SettingsDialog(QDialog):
         self.error.setObjectName("error")
         layout.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("保存设置")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("保存设置"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("取消"))
         buttons.accepted.connect(self.validate)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
     def browse(self, field):
-        folder = QFileDialog.getExistingDirectory(self, "选择本地或已挂载的目录", "" if is_ssh_path(field.text()) else field.text())
+        folder = QFileDialog.getExistingDirectory(self, tr("选择本地或已挂载的目录"), "" if is_ssh_path(field.text()) else field.text())
         if folder:
             field.setText(folder)
 
     def validate(self):
         if not self.sync.text().strip() or not self.root.text().strip():
-            self.error.setText("请填写两个目录")
+            self.error.setText(tr("请填写两个目录"))
             return
         for field in (self.sync, self.root):
             text = field.text().strip()
             if is_ssh_path(text):
                 if field is self.root:
-                    self.error.setText("Codex 根目录需为此设备上的绝对路径")
+                    self.error.setText(tr("Codex 根目录需为此设备上的绝对路径"))
                     return
                 try:
                     SSHTarget.parse(text)
@@ -126,30 +143,31 @@ class SettingsDialog(QDialog):
                     return
                 continue
             if text.lower().startswith("smb://"):
-                self.error.setText("请使用 Windows UNC 路径或已挂载的 macOS 目录路径")
+                self.error.setText(tr("请使用 Windows UNC 路径或已挂载的 macOS 目录路径"))
                 return
             if "://" in text or not Path(text).expanduser().is_absolute():
-                self.error.setText("请填写绝对路径；同步目录也可使用 ssh:// 远端路径")
+                self.error.setText(tr("请填写绝对路径；同步目录也可使用 ssh:// 远端路径"))
                 return
         self.accept()
 
     def value(self):
-        return Settings(self.sync.text().strip(), self.root.text().strip(), self.startup.isChecked())
+        return Settings(self.sync.text().strip(), self.root.text().strip(), self.startup.isChecked(),
+                        self.language.currentData())
 
 
 class AddDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle("添加 Codex Profile")
+        self.setWindowTitle(tr("添加 Codex Profile"))
         self.resize(650, 460)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Profile 名称"))
+        layout.addWidget(QLabel(tr("Profile 名称")))
         self.name = QLineEdit()
-        self.name.setPlaceholderText("例如 工作账号")
+        self.name.setPlaceholderText(tr("例如 工作账号"))
         layout.addWidget(self.name)
-        layout.addWidget(QLabel("auth.json 完整文本"))
+        layout.addWidget(QLabel(tr("auth.json 完整文本")))
         self.auth = QPlainTextEdit()
-        self.auth.setPlaceholderText('粘贴包含 tokens.account_id 和 last_refresh 的 JSON')
+        self.auth.setPlaceholderText(tr('粘贴包含 tokens.account_id 和 last_refresh 的 JSON'))
         self.auth.setFont(QFont("Courier New", 10))
         layout.addWidget(self.auth)
         self.error = QLabel()
@@ -157,6 +175,8 @@ class AddDialog(QDialog):
         self.error.setObjectName("error")
         layout.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("保存"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("取消"))
         buttons.accepted.connect(self.validate)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -176,6 +196,8 @@ class MainWindow(QMainWindow):
     def __init__(self, settings, icon):
         super().__init__()
         self.settings = settings
+        self.language = ui_language(settings.language)
+        set_language(self.language)
         self.store = Store(settings.sync_dir, settings.codex_root) if settings.sync_dir else None
         self.busy = False
         self.profiles = []
@@ -193,28 +215,27 @@ class MainWindow(QMainWindow):
         heading = QLabel("Codex Profile Sync")
         heading.setObjectName("heading")
         layout.addWidget(heading)
-        description = QLabel("管理多个账号，在此设备与共享目录之间同步登录凭据。")
-        description.setObjectName("muted")
-        layout.addWidget(description)
+        self.description = QLabel()
+        self.description.setWordWrap(True)
+        self.description.setObjectName("muted")
+        layout.addWidget(self.description)
         self.paths = QLabel()
         self.paths.setWordWrap(True)
         self.paths.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.paths)
         toolbar = QHBoxLayout()
-        self.add_button = QPushButton("＋ 添加 Profile")
+        self.add_button = QPushButton()
         self.add_button.setObjectName("primary")
         self.add_button.clicked.connect(self.add_profile)
-        self.switch_button = QPushButton("切换到选中账号")
-        self.switch_button.setToolTip("请先完全退出 Codex；切换时会保留此设备上的本机项目")
+        self.switch_button = QPushButton()
         self.switch_button.clicked.connect(self.switch_selected)
-        self.sync_button = QPushButton("立即同步")
+        self.sync_button = QPushButton()
         self.sync_button.clicked.connect(lambda: self.perform("sync"))
-        self.refresh_button = QPushButton("刷新列表")
+        self.refresh_button = QPushButton()
         self.refresh_button.clicked.connect(lambda: self.perform("scan"))
-        self.repair_button = QPushButton("恢复本机项目")
-        self.repair_button.setToolTip("先完全退出 Codex，再从旧账号快照恢复此设备上的项目；操作前自动备份")
+        self.repair_button = QPushButton()
         self.repair_button.clicked.connect(lambda: self.perform("repair"))
-        self.settings_button = QPushButton("设置")
+        self.settings_button = QPushButton()
         self.settings_button.clicked.connect(self.configure)
         for button in (self.add_button, self.switch_button, self.sync_button, self.refresh_button, self.repair_button):
             toolbar.addWidget(button)
@@ -222,7 +243,6 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.settings_button)
         layout.addLayout(toolbar)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Profile", "账号 ID", "最后刷新时间", "状态"])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -235,21 +255,21 @@ class MainWindow(QMainWindow):
         self.notice.setWordWrap(True)
         self.notice.setObjectName("error")
         layout.addWidget(self.notice)
-        self.status = QLabel("等待首次同步")
+        self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        footer = QLabel("每 5 分钟同步 · 关闭窗口后驻留托盘 · 通过托盘菜单退出")
-        footer.setObjectName("muted")
-        layout.addWidget(footer)
+        self.footer = QLabel()
+        self.footer.setWordWrap(True)
+        self.footer.setObjectName("muted")
+        layout.addWidget(self.footer)
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.activated.connect(self.tray_activated)
         self.tray.setToolTip("Codex Profile Sync")
         self.tray_available = QSystemTrayIcon.isSystemTrayAvailable()
-        self.rebuild_menu()
+        self.retranslate()
+        self.status.setText(tr("等待首次同步"))
         if self.tray_available:
             self.tray.show()
-        else:
-            footer.setText("当前系统托盘不可用，关闭窗口会退出程序")
         self.timer = QTimer(self)
         self.timer.setInterval(5 * 60 * 1000)
         self.timer.timeout.connect(lambda: self.perform("sync", automatic=True))
@@ -258,10 +278,27 @@ class MainWindow(QMainWindow):
         self.refresh_timer.setInterval(30 * 1000)
         self.refresh_timer.timeout.connect(lambda: self.perform("scan", automatic=True))
         self.refresh_timer.start()
+
+    def retranslate(self):
+        self.description.setText(tr("管理多个账号，在此设备与共享目录之间同步登录凭据。"))
+        self.add_button.setText(tr("＋ 添加 Profile"))
+        self.switch_button.setText(tr("切换到选中账号"))
+        self.switch_button.setToolTip(tr("请先完全退出 Codex；切换时会保留此设备上的本机项目"))
+        self.sync_button.setText(tr("立即同步"))
+        self.refresh_button.setText(tr("刷新列表"))
+        self.repair_button.setText(tr("恢复本机项目"))
+        self.repair_button.setToolTip(tr("先完全退出 Codex，再从旧账号快照恢复此设备上的项目；操作前自动备份"))
+        self.settings_button.setText(tr("设置"))
+        self.table.setHorizontalHeaderLabels(["Profile", tr("账号 ID"), tr("最后刷新时间"), tr("状态")])
+        self.footer.setText(tr("每 5 分钟同步 · 关闭窗口后驻留托盘 · 通过托盘菜单退出")
+                            if self.tray_available else tr("当前系统托盘不可用，关闭窗口会退出程序"))
         self.update_paths()
+        self.render_profiles()
+        self.rebuild_menu()
 
     def update_paths(self):
-        self.paths.setText(f"同步目录  {self.settings.sync_dir or '尚未设置'}\nCodex 根目录  {self.settings.codex_root}")
+        sync_dir = self.settings.sync_dir or tr("尚未设置")
+        self.paths.setText(f"{tr('同步目录')}  {sync_dir}\n{tr('Codex 根目录')}  {self.settings.codex_root}")
 
     def show_window(self):
         self.showNormal()
@@ -278,10 +315,10 @@ class MainWindow(QMainWindow):
     def rebuild_menu(self):
         old_menu = self.tray.contextMenu()
         menu = QMenu(self)
-        open_action = menu.addAction("打开主界面")
+        open_action = menu.addAction(tr("打开主界面"))
         open_action.triggered.connect(self.show_window)
         menu.addSeparator()
-        title = menu.addAction("切换 Profile")
+        title = menu.addAction(tr("切换 Profile"))
         title.setEnabled(False)
         group = QActionGroup(menu)
         group.setExclusive(False)
@@ -295,19 +332,19 @@ class MainWindow(QMainWindow):
             group.addAction(action)
             menu.addAction(action)
         if not self.profiles:
-            menu.addAction("尚无可用 Profile").setEnabled(False)
+            menu.addAction(tr("尚无可用 Profile")).setEnabled(False)
         menu.addSeparator()
-        sync = menu.addAction("立即同步")
+        sync = menu.addAction(tr("立即同步"))
         sync.setEnabled(not self.busy and self.store is not None)
         sync.triggered.connect(lambda: self.perform("sync"))
-        repair = menu.addAction("恢复本机项目（先退出 Codex）")
+        repair = menu.addAction(tr("恢复本机项目（先退出 Codex）"))
         repair.setEnabled(not self.busy and self.store is not None)
         repair.triggered.connect(lambda: self.perform("repair"))
-        settings = menu.addAction("设置")
+        settings = menu.addAction(tr("设置"))
         settings.setEnabled(not self.busy)
         settings.triggered.connect(self.configure)
         menu.addSeparator()
-        menu.addAction("退出").triggered.connect(self.quit_app)
+        menu.addAction(tr("退出")).triggered.connect(self.quit_app)
         self.tray.setContextMenu(menu)
         if old_menu:
             old_menu.deleteLater()
@@ -323,7 +360,7 @@ class MainWindow(QMainWindow):
             return
         self.set_busy(True)
         if kind != "scan":
-            self.status.setText("正在处理…")
+            self.status.setText(tr("正在处理…"))
         store = self.store
 
         def operation():
@@ -348,23 +385,32 @@ class MainWindow(QMainWindow):
             if kind == "settings":
                 self.pending_settings = None
                 self.show_window()
-                QMessageBox.warning(self, "设置未保存", error)
+                QMessageBox.warning(self, tr("设置未保存"), error)
             elif kind in ("add", "switch", "repair"):
                 # An automatic scan here could overwrite the operation error.
                 self.showNormal()
                 self.raise_()
                 self.activateWindow()
-                QMessageBox.warning(self, "操作未完成", error)
+                QMessageBox.warning(self, tr("操作未完成"), error)
             else:
                 self.notice.setText(error)
             return
         if kind == "settings":
-            candidate, store = self.pending_settings
-            self.settings, self.store = candidate, store
-            self.pending_settings = None
-            self.update_paths()
-            self.timer.start()
-            self.perform("sync")
+            candidate = self.pending_settings
+            store, language_only = result
+            self.settings, self.store, self.pending_settings = candidate, store, None
+            language = ui_language(candidate.language)
+            if language != self.language:
+                self.language = language
+                set_language(language)
+                self.retranslate()
+                self.notice.clear()
+            else:
+                self.update_paths()
+            self.status.setText(tr("设置已保存"))
+            if not language_only:
+                self.timer.start()
+                self.perform("sync")
             return
         message, snapshot, automatic = result
         if kind == "repair":
@@ -377,14 +423,15 @@ class MainWindow(QMainWindow):
         if snapshot["local_issue"]:
             warnings.append(snapshot["local_issue"])
         if snapshot["invalid"]:
-            warnings.append("以下文件未能加载")
+            warnings.append(tr("以下文件未能加载"))
             warnings.extend(f"{entry['name']}.json — {entry['reason']}"
                             for entry in snapshot["invalid_details"])
         self.notice.setText("\n".join(warnings))
         if message:
             self.status.setText(f"{datetime.now():%H:%M:%S}  {message}")
         if snapshot["invalid"] and not self.profiles:
-            self.status.setText(f"发现 {len(snapshot['invalid'])} 个文件未能加载，请查看上方的具体原因")
+            self.status.setText(tr("发现 {count} 个文件未能加载，请查看上方的具体原因",
+                                   count=len(snapshot["invalid"])))
         if kind == "switch":
             self.tray.showMessage("Codex Profile Sync", message, QSystemTrayIcon.MessageIcon.Information, 2500)
         self.rebuild_menu()
@@ -395,9 +442,9 @@ class MainWindow(QMainWindow):
         self.table.setRowCount(len(self.profiles))
         for row, profile in enumerate(self.profiles):
             stamp = profile["refresh"]
-            if stamp != "未提供":
-                stamp = datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
-            values = [profile["name"], profile["account_id"], stamp, "当前账号" if profile["current"] else ""]
+            stamp = (datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+                     if stamp else tr("未提供"))
+            values = [profile["name"], profile["account_id"], stamp, tr("当前账号") if profile["current"] else ""]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
@@ -406,7 +453,7 @@ class MainWindow(QMainWindow):
             if profile["filename"] == selected_name:
                 self.table.selectRow(row)
         if not self.profiles:
-            self.status.setText("同步目录中尚无有效 Profile，点击「添加 Profile」导入账号")
+            self.status.setText(tr("同步目录中尚无有效 Profile，点击「添加 Profile」导入账号"))
         current = [p["name"] for p in self.profiles if p["current"]]
         self.tray.setToolTip("Codex Profile Sync" + (" · " + " / ".join(current) if current else ""))
 
@@ -420,7 +467,7 @@ class MainWindow(QMainWindow):
     def switch_selected(self):
         row = self.table.currentRow()
         if row < 0:
-            QMessageBox.information(self, "选择 Profile", "请先选择一个 Profile")
+            QMessageBox.information(self, tr("选择 Profile"), tr("请先选择一个 Profile"))
             return
         self.perform("switch", self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
 
@@ -433,25 +480,31 @@ class MainWindow(QMainWindow):
                 self.quit_app()
             return
         candidate = dialog.value()
+        old, current_store = self.settings, self.store
+        language_only = (current_store is not None and candidate.language != old.language
+                         and (candidate.sync_dir, candidate.codex_root, candidate.autostart)
+                         == (old.sync_dir, old.codex_root, old.autostart))
         self.set_busy(True)
-        self.status.setText("正在验证目录并保存设置…")
+        self.status.setText(tr("正在处理…") if language_only else tr("正在验证目录并保存设置…"))
 
         def save():
+            if language_only:
+                candidate.save()
+                return current_store, True
             store = Store(candidate.sync_dir, candidate.codex_root)
             with store.locked():
                 pass
             # Saving settings first means failure to register startup remains reviewable.
             # Roll settings back if registration fails.
-            old = self.settings
             candidate.save()
             try:
                 set_autostart(candidate.autostart)
             except Exception:
                 old.save()
                 raise
-            return None
+            return store, False
 
-        self.pending_settings = candidate, Store(candidate.sync_dir, candidate.codex_root)
+        self.pending_settings = candidate
         self.worker.submit("settings", save)
 
     def closeEvent(self, event):
@@ -464,7 +517,7 @@ class MainWindow(QMainWindow):
 
     def quit_app(self):
         if self.busy:
-            QMessageBox.information(self, "正在处理", "请等待当前操作完成后再退出。网络目录无响应时，请先恢复网络连接。")
+            QMessageBox.information(self, tr("正在处理"), tr("请等待当前操作完成后再退出。网络目录无响应时，请先恢复网络连接。"))
             return
         self.tray.hide()
         QApplication.instance().quit()
@@ -493,6 +546,7 @@ QMenu::item:selected { background: #dbeafe; }
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("CodexProfileSync")
+    set_language(ui_language("system"))
     app.setQuitOnLastWindowClosed(False)
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
@@ -503,13 +557,14 @@ def main():
     lock = QLockFile(str(directory / "instance.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
-        QMessageBox.information(None, "Codex Profile Sync", "程序已经运行，请从系统托盘打开")
+        QMessageBox.information(None, "Codex Profile Sync", tr("程序已经运行，请从系统托盘打开"))
         return 0
     try:
         settings = Settings.load()
         window = MainWindow(settings, icon)
     except (SyncError, OSError):
-        QMessageBox.critical(None, "启动失败", f"无法读取配置，请检查此目录下的 settings.json\n{directory}")
+        QMessageBox.critical(None, tr("启动失败"),
+                             tr("无法读取配置，请检查此目录下的 settings.json\n{directory}", directory=directory))
         return 1
     if not settings.sync_dir:
         window.show()

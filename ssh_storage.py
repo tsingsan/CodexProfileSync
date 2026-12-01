@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 from core import SyncError, current_bytes
+from i18n import tr
 
 SSH_TIMEOUT = 15
 
@@ -46,12 +47,12 @@ class SSHTarget:
                 raise ValueError()
             return cls(host, user, port, str(PurePosixPath(directory)))
         except (ValueError, UnicodeError):
-            raise SyncError("SSH 目录格式应为 ssh://用户@主机:端口/绝对目录（用户和端口可省略）；不能包含密码、查询参数或 ..") from None
+            raise SyncError(tr("SSH 目录格式应为 ssh://用户@主机:端口/绝对目录（用户和端口可省略）；不能包含密码、查询参数或 ..")) from None
 
 
 class KnownHostRequired:
     def missing_host_key(self, client, hostname, key):
-        raise SyncError("SSH 主机尚未信任。请先用系统 ssh 连接该主机，核对指纹并写入 ~/.ssh/known_hosts 后重试")
+        raise SyncError(tr("SSH 主机尚未信任。请先用系统 ssh 连接该主机，核对指纹并写入 ~/.ssh/known_hosts 后重试"))
 
 
 class SFTPStorage:
@@ -68,7 +69,7 @@ class SFTPStorage:
         try:
             import paramiko
         except ImportError:
-            raise SyncError("缺少 SSH 依赖，请安装 requirements.txt 中的 paramiko 后重试") from None
+            raise SyncError(tr("缺少 SSH 依赖，请安装 requirements.txt 中的 paramiko 后重试")) from None
         client = paramiko.SSHClient()
         try:
             config = {}
@@ -77,7 +78,7 @@ class SFTPStorage:
                 with config_path.open(encoding="utf-8") as stream:
                     config = paramiko.SSHConfig.from_file(stream).lookup(self.target.host)
             if any(config.get(key) not in (None, "none") for key in ("proxycommand", "proxyjump", "hostkeyalias")):
-                raise SyncError("暂不支持 SSH 配置中的 ProxyCommand、ProxyJump 或 HostKeyAlias，请使用可直接连接的主机")
+                raise SyncError(tr("暂不支持 SSH 配置中的 ProxyCommand、ProxyJump 或 HostKeyAlias，请使用可直接连接的主机"))
             hostname = config.get("hostname", self.target.host)
             username = self.target.user or config.get("user", getpass.getuser())
             port = self.target.port or int(config.get("port", 22))
@@ -108,19 +109,20 @@ class SFTPStorage:
         except SyncError:
             raise
         except paramiko.BadHostKeyException:
-            raise SyncError("SSH 主机指纹与 known_hosts 不一致，请核对服务器身份后再连接") from None
+            raise SyncError(tr("SSH 主机指纹与 known_hosts 不一致，请核对服务器身份后再连接")) from None
         except (paramiko.AuthenticationException, paramiko.PasswordRequiredException):
-            raise SyncError("SSH 密钥认证失败。请检查用户名、IdentityFile 或 ssh-agent；加密私钥需先加载到 agent") from None
+            raise SyncError(tr("SSH 密钥认证失败。请检查用户名、IdentityFile 或 ssh-agent；加密私钥需先加载到 agent")) from None
         except (socket.timeout, TimeoutError):
-            raise SyncError("SSH/SFTP 操作超时，请检查网络；后续定时同步会重试") from None
+            raise SyncError(tr("SSH/SFTP 操作超时，请检查网络；后续定时同步会重试")) from None
         except paramiko.SSHException:
-            raise SyncError("SSH/SFTP 连接或密钥认证失败，请检查主机、端口、用户名、密钥及服务器 SFTP 服务") from None
+            raise SyncError(tr("SSH/SFTP 连接或密钥认证失败，请检查主机、端口、用户名、密钥及服务器 SFTP 服务")) from None
         except (ValueError, UnicodeError):
-            raise SyncError("SSH 配置格式无效，请检查 ~/.ssh/config 和 known_hosts") from None
+            raise SyncError(tr("SSH 配置格式无效，请检查 ~/.ssh/config 和 known_hosts")) from None
         except OSError as error:
-            raise SyncError(f"SSH/SFTP 文件或连接访问失败（系统错误 {error.errno}），请检查远端目录、权限和网络") from None
+            raise SyncError(tr("SSH/SFTP 文件或连接访问失败（系统错误 {code}），请检查远端目录、权限和网络",
+                               code=error.errno)) from None
         except EOFError:
-            raise SyncError("SSH/SFTP 连接已断开，下次操作将重新连接") from None
+            raise SyncError(tr("SSH/SFTP 连接已断开，下次操作将重新连接")) from None
         finally:
             try:
                 if self.sftp is not None:
@@ -206,7 +208,7 @@ class RemotePath:
 
     def atomic_write(self, content: bytes, expected: bytes | None):
         if current_bytes(self) != expected:
-            raise SyncError("文件已被其他程序修改，请重新操作")
+            raise SyncError(tr("文件已被其他程序修改，请重新操作"))
         temporary = self.parent / f".codex-sync-{uuid.uuid4().hex}.tmp"
         created = False
         try:
@@ -216,11 +218,11 @@ class RemotePath:
                 stream.write(content)
                 stream.flush()
             if current_bytes(self) != expected:
-                raise SyncError("写入前检测到文件变化，请重新操作")
+                raise SyncError(tr("写入前检测到文件变化，请重新操作"))
             try:
                 self.storage.sftp.posix_rename(str(temporary), str(self))
             except OSError:
-                raise SyncError("SFTP 原子替换失败，服务器需支持 posix-rename@openssh.com；请检查权限与网络后重试") from None
+                raise SyncError(tr("SFTP 原子替换失败，服务器需支持 posix-rename@openssh.com；请检查权限与网络后重试")) from None
         finally:
             if created:
                 try:

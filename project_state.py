@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from core import Auth, MAX_AUTH_BYTES, SyncError, atomic_write, current_bytes, no_duplicate_keys
+from i18n import tr
 
 ACCOUNT_STATE = "electron-account-renderer-state-v1"
 STATE_FILE = ".codex-global-state.json"
@@ -43,9 +44,9 @@ def ensure_codex_closed():
             running = any(Path(line.strip()).name.casefold() in {"chatgpt", "codex"}
                           for line in result.stdout.splitlines())
     except (OSError, subprocess.SubprocessError):
-        raise SyncError("无法检查 Codex 是否退出，已保留原文件，请稍后重试") from None
+        raise SyncError(tr("无法检查 Codex 是否退出，已保留原文件，请稍后重试")) from None
     if running:
-        raise SyncError("请先从 Codex 菜单完全退出 Codex，再切换账号或恢复本机项目；仅关闭窗口可能仍在后台运行")
+        raise SyncError(tr("请先从 Codex 菜单完全退出 Codex，再切换账号或恢复本机项目；仅关闭窗口可能仍在后台运行"))
 
 
 def renderer_owner(auth: Auth) -> str:
@@ -67,7 +68,7 @@ def renderer_owner(auth: Auth) -> str:
             return hashlib.sha256(identity.encode("utf-8")).hexdigest()
         except (ValueError, IndexError, AttributeError, TypeError):
             continue
-    raise SyncError("无法识别 Profile 的桌面账号身份，不能安全保留项目；请重新导入完整 auth.json")
+    raise SyncError(tr("无法识别 Profile 的桌面账号身份，不能安全保留项目；请重新导入完整 auth.json"))
 
 
 def load_state(root: Path):
@@ -92,7 +93,7 @@ def load_state(root: Path):
                         or not isinstance(snapshot.get("globals"), dict)):
                     raise ValueError()
     except (ValueError, UnicodeError):
-        raise SyncError("Codex 项目状态格式无法识别或超过 4 MB，已保留原文件") from None
+        raise SyncError(tr("Codex 项目状态格式无法识别或超过 4 MB，已保留原文件")) from None
     return path, raw, state
 
 
@@ -101,17 +102,17 @@ def _merge_projects(target: dict, sources: list[dict]):
     for scope in [target, *sources]:
         for key in (*DICT_KEYS, *HOST_KEYS, "thread-project-assignments"):
             if key in scope and not isinstance(scope[key], dict):
-                raise SyncError("Codex 项目状态格式无法识别，已保留原文件")
+                raise SyncError(tr("Codex 项目状态格式无法识别，已保留原文件"))
         for key in LIST_KEYS:
             if key in scope and not isinstance(scope[key], list):
-                raise SyncError("Codex 项目状态格式无法识别，已保留原文件")
+                raise SyncError(tr("Codex 项目状态格式无法识别，已保留原文件"))
     for source in sources:
         for key in DICT_KEYS:
             value = source.get(key)
             if isinstance(value, dict):
                 destination = target.setdefault(key, {})
                 if not isinstance(destination, dict):
-                    raise SyncError("Codex 项目状态格式无法识别，已保留原文件")
+                    raise SyncError(tr("Codex 项目状态格式无法识别，已保留原文件"))
                 for name, item in value.items():
                     destination.setdefault(name, copy.deepcopy(item))
         for key in LIST_KEYS:
@@ -119,7 +120,7 @@ def _merge_projects(target: dict, sources: list[dict]):
             if isinstance(value, list):
                 destination = target.setdefault(key, [])
                 if not isinstance(destination, list):
-                    raise SyncError("Codex 项目状态格式无法识别，已保留原文件")
+                    raise SyncError(tr("Codex 项目状态格式无法识别，已保留原文件"))
                 for item in value:
                     if item not in destination:
                         destination.append(copy.deepcopy(item))
@@ -132,7 +133,7 @@ def _merge_projects(target: dict, sources: list[dict]):
                     continue
                 destination = target.setdefault(key, {}).setdefault(host, {})
                 if not isinstance(destination, dict):
-                    raise SyncError("Codex 项目状态格式无法识别，已保留原文件")
+                    raise SyncError(tr("Codex 项目状态格式无法识别，已保留原文件"))
                 for name, item in entries.items():
                     destination.setdefault(name, copy.deepcopy(item))
     # Local chat/project links are metadata. Do not copy pins, cloud projects,
@@ -154,15 +155,15 @@ def _sources(state: dict):
 def _save(path: Path, previous: bytes, state: dict) -> Path | None:
     content = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
     if len(content) > MAX_AUTH_BYTES:
-        raise SyncError("合并后的项目状态超过 4 MB，已保留原文件")
+        raise SyncError(tr("合并后的项目状态超过 4 MB，已保留原文件"))
     if json.loads(previous) == state:
         return None
     ensure_codex_closed()
     if current_bytes(path) != previous:
-        raise SyncError("Codex 项目状态已变化，请完全退出 Codex 后重试")
+        raise SyncError(tr("Codex 项目状态已变化，请完全退出 Codex 后重试"))
     backup_dir = path.parent / ".codex-profile-sync-backups"
     if backup_dir.is_symlink():
-        raise SyncError("项目备份目录不能是符号链接")
+        raise SyncError(tr("项目备份目录不能是符号链接"))
     backup_dir.mkdir(mode=0o700, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup = backup_dir / f"projects-{stamp}-{uuid.uuid4().hex[:8]}.json"
@@ -200,15 +201,16 @@ def restore_projects(root: Path) -> str:
     ensure_codex_closed()
     path, previous, state = load_state(root)
     if state is None:
-        raise SyncError("没有找到 Codex 项目状态文件，请检查 Codex 根目录设置")
+        raise SyncError(tr("没有找到 Codex 项目状态文件，请检查 Codex 根目录设置"))
     if ACCOUNT_STATE in state and state[ACCOUNT_STATE]["owner"] is None:
-        raise SyncError("Codex 尚未记录当前账号，请先打开 Codex 完成登录，再完全退出后恢复")
+        raise SyncError(tr("Codex 尚未记录当前账号，请先打开 Codex 完成登录，再完全退出后恢复"))
     before = len(state.get("local-projects", {}))
     _merge_projects(state, copy.deepcopy(_sources(state)))
     after = len(state.get("local-projects", {}))
     if not after:
-        raise SyncError("当前状态和账号快照中均未找到可恢复的本机项目")
+        raise SyncError(tr("当前状态和账号快照中均未找到可恢复的本机项目"))
     backup = _save(path, previous, state)
     if backup is None:
-        return f"本机项目已完整，共 {after} 个；可重新启动 Codex"
-    return f"已恢复 {after - before} 个本机项目，共 {after} 个；可重新启动 Codex。备份：{backup}"
+        return tr("本机项目已完整，共 {count} 个；可重新启动 Codex", count=after)
+    return tr("已恢复 {restored} 个本机项目，共 {total} 个；可重新启动 Codex。备份：{backup}",
+              restored=after - before, total=after, backup=backup)

@@ -14,6 +14,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 from app import AddDialog, MainWindow, SettingsDialog, app_icon
+from i18n import resolve_language, set_language
 from settings import Settings
 
 
@@ -32,7 +33,8 @@ class GuiTests(unittest.TestCase):
         self.codex.mkdir()
         self.env = patch.dict(os.environ, {"CODEX_PROFILE_SYNC_CONFIG": str(self.base / "config")})
         self.env.start()
-        self.window = MainWindow(Settings(str(self.profiles), str(self.codex), False), app_icon())
+        self.window = MainWindow(Settings(str(self.profiles), str(self.codex), False, "zh-CN"), app_icon())
+        self.addCleanup(set_language, "zh-CN")
         self.window.timer.stop()
         self.window.refresh_timer.stop()
 
@@ -98,6 +100,42 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(Settings.load(), self.window.settings)
         self.assertEqual(self.window.timer.interval(), 300000)
         self.window.timer.stop()
+
+    def test_language_setting_applies_without_connecting_and_localizes_worker_output(self):
+        def choose_language():
+            dialog = QApplication.activeModalWidget()
+            dialog.language.setCurrentIndex(dialog.language.findData("en"))
+            dialog.validate()
+
+        with patch.object(self.window.store, "locked", side_effect=AssertionError("must stay local")), patch(
+                "app.set_autostart") as autostart:
+            QTimer.singleShot(0, choose_language)
+            self.window.settings_button.click()
+            self.wait_for_worker()
+            autostart.assert_not_called()
+
+        self.assertEqual(Settings.load().language, "en")
+        self.assertEqual(self.window.settings_button.text(), "Settings")
+        self.assertEqual(self.window.table.horizontalHeaderItem(1).text(), "Account ID")
+        self.assertIn("Open main window", [action.text() for action in self.window.tray.contextMenu().actions()])
+
+        (self.profiles / "invalid.json").write_text("not valid JSON", encoding="utf-8")
+        self.window.sync_button.click()
+        self.wait_for_worker()
+        self.assertIn("Invalid JSON at line 1, column 1.", self.window.notice.text())
+        self.assertIn("Files that could not be loaded: 1.", self.window.status.text())
+
+    def test_existing_settings_follow_system_language(self):
+        settings = self.window.settings
+        path = Path(os.environ["CODEX_PROFILE_SYNC_CONFIG"]) / "settings.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"sync_dir": settings.sync_dir, "codex_root": settings.codex_root,
+                                    "autostart": settings.autostart}), encoding="utf-8")
+        preference = Settings.load().language
+        self.assertEqual(preference, "system")
+        self.assertEqual(resolve_language(preference, "zh-Hans-CN"), "zh-CN")
+        self.assertEqual(resolve_language(preference, "en-GB"), "en")
+        self.assertEqual(resolve_language(preference, "fr-FR"), "en")
 
     def test_repair_button_restores_projects_without_scanning_offline_share(self):
         from project_state import ACCOUNT_STATE, STATE_FILE
