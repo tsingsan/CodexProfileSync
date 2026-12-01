@@ -6,7 +6,7 @@ Windows / macOS 多账号凭据同步托盘程序。使用 Python 3.12 与 PySid
 
 ## Windows 使用
 
-在 [Windows build](https://github.com/tsingsan/CodexProfileSync/actions/workflows/windows-build.yml) 中打开 `main` 分支最近一次成功的运行，从 Artifacts 下载 `CodexProfileSync-windows-x64`。登录 GitHub 后即可下载。解压后有 EXE 和 SHA-256 校验文件，构建产物保留 30 天。
+从 [GitHub Releases](https://github.com/tsingsan/CodexProfileSync/releases/latest) 下载 `CodexProfileSync-windows-x64.exe`。每个下载包都附有对应的 SHA-256 校验文件，Windows EXE 未签名。
 
 双击 `CodexProfileSync.exe`。首次启动设置两个已存在且可写的目录。
 
@@ -104,7 +104,9 @@ SSH Shell 与 SFTP 可能看到不同的根目录。请用系统 `sftp` 连接�
 
 ## macOS 运行与打包
 
-本次提供 Windows EXE 及跨平台源码。macOS 可在安装 Python 3.12 后，从源码目录运行以下命令。
+从 [GitHub Releases](https://github.com/tsingsan/CodexProfileSync/releases/latest) 下载对应的 macOS ZIP。Apple 芯片选 `CodexProfileSync-macos-arm64.zip`，Intel 芯片选 `CodexProfileSync-macos-x64.zip`。解压后将 App 移到「应用程序」，再设置登录时自动启动。macOS 包未经 Apple 公证。
+
+如需从源码运行，可在安装 Python 3.12 后执行以下命令。
 
 ```sh
 python3 -m venv .venv
@@ -112,7 +114,7 @@ python3 -m venv .venv
 .venv/bin/python app.py
 ```
 
-生成 macOS `.app` 需要在 Mac 本机执行。
+在 macOS 上执行以下命令可以从源码生成 `.app`。
 
 ```sh
 .venv/bin/python -m pip install pyinstaller==6.19.0
@@ -123,7 +125,7 @@ python3 -m venv .venv
 
 Windows 从源码打包同样先创建虚拟环境并安装依赖，再执行 `python build.py`，输出单文件 EXE。打包脚本会在源码旁创建 `build/` 和 `dist/`。
 
-Windows 构建无法直接产出 macOS 可执行包。当前 macOS 实现已编写，尚未在真实 Mac 上验证。此 Windows EXE 尚未做代码签名。
+[Desktop builds](https://github.com/tsingsan/CodexProfileSync/actions/workflows/build.yml) 会在推送 `main` 时自动测试并构建 Windows x64、Apple Silicon 和 Intel Mac。推送形如 `v0.1.0` 的版本标签后，三个构建全部通过才会发布 Release。
 
 ## 设置与测试
 

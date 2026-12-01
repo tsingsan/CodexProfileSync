@@ -4,13 +4,19 @@ English · [简体中文](README.zh-CN.md)
 
 Codex Profile Sync is a tray app for switching between Codex accounts and syncing refreshed login credentials across your own devices. It supports a local folder, a mounted SMB share, or an SSH server with SFTP as the profile directory.
 
-## Download for Windows
+## Download
 
-Sign in to GitHub and open the latest successful run on `main` in [Windows build](https://github.com/tsingsan/CodexProfileSync/actions/workflows/windows-build.yml). Under **Artifacts**, download and extract **CodexProfileSync-windows-x64**. It contains the unsigned `CodexProfileSync.exe` and its SHA-256 checksum. Artifacts are retained for 30 days.
+Download the package for your device from [GitHub Releases](https://github.com/tsingsan/CodexProfileSync/releases/latest).
+
+- **Windows x64** — `CodexProfileSync-windows-x64.exe`
+- **macOS Apple Silicon** — `CodexProfileSync-macos-arm64.zip`
+- **macOS Intel** — `CodexProfileSync-macos-x64.zip`
+
+On macOS, extract the ZIP and move the app to Applications before enabling start at sign-in. The Windows executable is unsigned, and the macOS apps are not Apple notarized. Each download has a SHA-256 checksum.
 
 ## Quick start
 
-1. Run the EXE. In **Settings**, choose an existing writable profile directory and the local Codex root. The root defaults to `CODEX_HOME`, or `~/.codex` if unset. Keep the directories separate.
+1. Open Codex Profile Sync. In **Settings**, choose an existing writable profile directory and the local Codex root. The root defaults to `CODEX_HOME`, or `~/.codex` if unset. Keep the directories separate.
 2. Select **+ Add profile** and import the complete `auth.json` for each account you want to use.
 3. Fully quit Codex, select a profile, and click **Switch account**. Then reopen Codex. You can also switch from the tray menu.
 
@@ -44,6 +50,6 @@ python -m unittest discover -s tests -v
 python build.py
 ```
 
-Windows produces `dist/CodexProfileSync.exe`. macOS can build `dist/CodexProfileSync.app`, but the macOS app has yet to be tested on a Mac. To run directly from source after installing the dependencies, use `python app.py`.
+Windows produces `dist/CodexProfileSync.exe`. macOS produces `dist/CodexProfileSync.app`. To run directly from source after installing the dependencies, use `python app.py`.
 
-GitHub Actions runs the Windows test suite and builds the EXE on each push to `main`. You can also start the workflow manually. The workflow uses synthetic test credentials and uploads only the executable and its checksum.
+[Desktop builds](https://github.com/tsingsan/CodexProfileSync/actions/workflows/build.yml) runs the tests and packages all three targets on pushes to `main` and on manual runs. On a version tag such as `v0.1.0`, it publishes the packages and checksums to GitHub Releases after every build passes. Tests use synthetic credentials.
