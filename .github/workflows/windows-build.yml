@@ -36,7 +36,25 @@ jobs:
         run: |
           python -m unittest discover -s tests -v 2>&1 | Tee-Object -Variable testOutput
           if ($LASTEXITCODE -ne 0) {
-            $details = ($testOutput | Select-Object -Last 45) -join "`n"
+            $probe = @'
+          import sys
+          import traceback
+
+          sys.path.insert(0, "tests")
+          from test_ssh import SFTPTests
+
+          SFTPTests.setUpClass()
+          test = SFTPTests("test_add_scan_and_switch_over_ssh_alias")
+          try:
+              test.setUp()
+              test.test_add_scan_and_switch_over_ssh_alias()
+          except Exception as error:
+              traceback.print_exception(error.__context__ or error, file=sys.stdout)
+          finally:
+              test.doCleanups()
+          '@
+            $probeOutput = $probe | python -
+            $details = ($probeOutput -join "`n") + "`n" + (($testOutput | Select-Object -Last 20) -join "`n")
             $details = $details.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::error::$details"
             exit 1
