@@ -300,8 +300,17 @@ class Store:
                     raise SyncError(tr("Codex 登录已变化，同步已中止，下次将重新比较"))
                 atomic_write(path, winner.raw, auth.raw)
                 changed += 1
-        message = tr("同步完成，已更新 {count} 个文件", count=changed) if changed else tr("已是最新，无需同步")
-        return message, winner.raw if local.refresh_key < newest_time else local.raw
+        synced_local = local.raw
+        if local.refresh_key < newest_time:
+            message = tr("已从同步目录更新本机 auth.json。")
+            synced_local = winner.raw
+        elif changed:
+            message = tr("本机凭据已是最新，已更新同步目录中的 {count} 个文件。", count=changed)
+        else:
+            message = tr("本机凭据已与同步目录一致。")
+        if current_bytes(self.local) != synced_local:
+            raise SyncError(tr("Codex 登录已变化，同步已中止，下次将重新比较"))
+        return f"{message} {tr('若 Codex 仍提示登录过期，请完全退出 Codex 后重新打开。')}", synced_local
 
     def sync(self):
         with self.locked():

@@ -23,6 +23,14 @@ from settings import Settings, config_directory, set_autostart
 from ssh_storage import SSHTarget, is_ssh_path
 
 
+def operation_error(error: SyncError | OSError) -> str:
+    if isinstance(error, SyncError):
+        return str(error)
+    # Never include file contents or arbitrary exception text in UI logs.
+    code = getattr(error, "winerror", None) or error.errno
+    return tr("目录或文件访问失败（系统错误 {code}）。请检查权限、网络连接及 SMB 挂载状态", code=code)
+
+
 class Worker(QObject):
     finished = Signal(str, object, str)
 
@@ -46,13 +54,8 @@ class Worker(QObject):
         try:
             result = function()
             self.finished.emit(kind, result, "")
-        except SyncError as error:
-            self.finished.emit(kind, None, str(error))
-        except OSError as error:
-            # Never include file contents or arbitrary exception text in UI logs.
-            code = getattr(error, "winerror", None) or error.errno
-            self.finished.emit(kind, None, tr(
-                "目录或文件访问失败（系统错误 {code}）。请检查权限、网络连接及 SMB 挂载状态", code=code))
+        except (SyncError, OSError) as error:
+            self.finished.emit(kind, None, operation_error(error))
         except Exception:
             self.finished.emit(kind, None, tr("操作失败，请检查配置后重试"))
 
@@ -272,11 +275,11 @@ class MainWindow(QMainWindow):
             self.tray.show()
         self.timer = QTimer(self)
         self.timer.setInterval(5 * 60 * 1000)
-        self.timer.timeout.connect(lambda: self.perform("sync", automatic=True))
+        self.timer.timeout.connect(lambda: self.perform("sync"))
         self.timer.start()
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setInterval(30 * 1000)
-        self.refresh_timer.timeout.connect(lambda: self.perform("scan", automatic=True))
+        self.refresh_timer.timeout.connect(lambda: self.perform("scan"))
         self.refresh_timer.start()
 
     def retranslate(self):
@@ -304,7 +307,7 @@ class MainWindow(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
-        self.perform("scan", automatic=True)
+        self.perform("scan")
 
     def tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
@@ -355,7 +358,7 @@ class MainWindow(QMainWindow):
             button.setEnabled(not busy)
         self.rebuild_menu()
 
-    def perform(self, kind, payload=None, automatic=False):
+    def perform(self, kind, payload=None):
         if self.busy or self.store is None:
             return
         self.set_busy(True)
@@ -366,15 +369,21 @@ class MainWindow(QMainWindow):
         def operation():
             message = ""
             if kind == "repair":
-                return store.repair_projects(), None, automatic
+                return store.repair_projects(), None, ""
             if kind == "sync":
                 message = store.sync()
             elif kind == "switch":
                 message = store.switch(payload)
             elif kind == "add":
                 message = store.add(*payload)
-            snapshot = store.snapshot()
-            return message, snapshot, automatic
+            try:
+                snapshot = store.snapshot()
+            except (SyncError, OSError) as error:
+                if not message:
+                    raise
+                return message, None, tr("凭据操作的结果见下方。列表刷新失败：{reason}",
+                                         reason=operation_error(error))
+            return message, snapshot, ""
 
         self.worker.submit(kind, operation)
 
@@ -412,10 +421,10 @@ class MainWindow(QMainWindow):
                 self.timer.start()
                 self.perform("sync")
             return
-        message, snapshot, automatic = result
-        if kind == "repair":
+        message, snapshot, list_issue = result
+        if snapshot is None:
             self.status.setText(f"{datetime.now():%H:%M:%S}  {message}")
-            self.notice.setText("")
+            self.notice.setText(list_issue)
             return
         self.profiles = snapshot["profiles"]
         self.render_profiles()
@@ -429,7 +438,7 @@ class MainWindow(QMainWindow):
         self.notice.setText("\n".join(warnings))
         if message:
             self.status.setText(f"{datetime.now():%H:%M:%S}  {message}")
-        if snapshot["invalid"] and not self.profiles:
+        if snapshot["invalid"] and not self.profiles and not message:
             self.status.setText(tr("发现 {count} 个文件未能加载，请查看上方的具体原因",
                                    count=len(snapshot["invalid"])))
         if kind == "switch":
@@ -572,7 +581,7 @@ def main():
     else:
         if "--tray" not in sys.argv or not window.tray_available:
             window.show()
-        QTimer.singleShot(0, lambda: window.perform("sync", automatic=True))
+        QTimer.singleShot(0, lambda: window.perform("sync"))
     return app.exec()
 
 

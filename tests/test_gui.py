@@ -101,6 +101,24 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.window.timer.interval(), 300000)
         self.window.timer.stop()
 
+    def test_sync_reports_local_update_even_if_list_refresh_fails(self):
+        from core import SyncError
+        from test_core import auth
+
+        local = self.codex / "auth.json"
+        local.write_bytes(auth(stamp="2026-11-08T09:00:00Z"))
+        refreshed = auth(token="refreshed-test-credential")
+        (self.profiles / "Work.json").write_bytes(refreshed)
+
+        with patch.object(self.window.store, "snapshot", side_effect=SyncError("同步目录暂时不可用")):
+            self.window.sync_button.click()
+            self.wait_for_worker()
+
+        self.assertEqual(local.read_bytes(), refreshed)
+        self.assertIn("更新本机 auth.json", self.window.status.text())
+        self.assertIn("完全退出 Codex 后重新打开", self.window.status.text())
+        self.assertIn("列表刷新失败", self.window.notice.text())
+
     def test_language_setting_applies_without_connecting_and_localizes_worker_output(self):
         def choose_language():
             dialog = QApplication.activeModalWidget()
@@ -123,7 +141,7 @@ class GuiTests(unittest.TestCase):
         self.window.sync_button.click()
         self.wait_for_worker()
         self.assertIn("Invalid JSON at line 1, column 1.", self.window.notice.text())
-        self.assertIn("Files that could not be loaded: 1.", self.window.status.text())
+        self.assertIn("Sync skipped because local auth.json is missing.", self.window.status.text())
 
     def test_existing_settings_follow_system_language(self):
         settings = self.window.settings

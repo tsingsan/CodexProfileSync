@@ -35,14 +35,20 @@ class SyncTests(unittest.TestCase):
     def test_local_newer_uploads_exact_bytes(self):
         self.local.write_bytes(self.new)
         self.profile.write_bytes(self.old)
-        self.store.sync()
+        message = self.store.sync()
         self.assertEqual(self.profile.read_bytes(), self.new)
+        self.assertIn("更新同步目录中的 1 个文件", message)
 
     def test_remote_newer_downloads_exact_bytes(self):
         self.local.write_bytes(self.old)
         self.profile.write_bytes(self.new)
-        self.store.sync()
+        message = self.store.sync()
         self.assertEqual(self.local.read_bytes(), self.new)
+        self.assertIn("更新本机 auth.json", message)
+        self.assertIn("完全退出 Codex 后重新打开", message)
+        message = self.store.sync()
+        self.assertIn("本机凭据已与同步目录一致", message)
+        self.assertIn("完全退出 Codex 后重新打开", message)
 
     def test_unmatched_does_nothing(self):
         self.local.write_bytes(self.new)

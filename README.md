@@ -18,6 +18,8 @@ The app follows your system language and falls back to English. To switch betwee
 
 The app syncs at startup and every five minutes. It matches profiles by account ID and copies the newest credentials based on `last_refresh`. **Sync now** runs the same check on demand.
 
+The sync status tells you whether it updated local `auth.json` or only files in the sync directory. If Codex still reports an expired login after the local file is up to date, fully quit and reopen Codex to reload the current account.
+
 If local projects are missing after an account switch, fully quit Codex and use **Restore local projects**. The app backs up the local project state before updating it.
 
 ## Credential storage
