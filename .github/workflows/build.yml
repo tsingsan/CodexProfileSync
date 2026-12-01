@@ -43,7 +43,7 @@ jobs:
       - name: Run tests
         shell: pwsh
         run: |
-          python -m unittest discover -s tests -v 2>&1 | Tee-Object -Variable testOutput
+          python -u -c "import faulthandler, runpy; faulthandler.dump_traceback_later(90, exit=True); runpy.run_module('unittest', run_name='__main__', alter_sys=True)" discover -s tests -v 2>&1 | Tee-Object -Variable testOutput
           if ($LASTEXITCODE -ne 0) {
             $details = ($testOutput | Select-Object -Last 45) -join "`n"
             $details = $details.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
