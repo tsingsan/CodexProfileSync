@@ -177,6 +177,11 @@ class SFTPTests(unittest.TestCase):
         self.home = patch("ssh_storage.Path.home", return_value=self.base)
         self.home.start()
         self.addCleanup(self.home.stop)
+        # Paramiko resolves the local FQDN while expanding SSH config tokens,
+        # even when the test only connects to a numeric loopback address.
+        local_fqdn = patch("paramiko.config.socket.getfqdn", return_value="runner.example")
+        local_fqdn.start()
+        self.addCleanup(local_fqdn.stop)
         self.store = Store("ssh://sync-test/profiles", str(self.root))
 
     def serve(self):
