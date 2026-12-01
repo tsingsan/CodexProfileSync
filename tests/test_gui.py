@@ -1,0 +1,147 @@
+"""Offscreen integration tests with synthetic credentials and isolated settings."""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog
+from app import AddDialog, MainWindow, SettingsDialog, app_icon
+from settings import Settings
+
+
+class GuiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.profiles = self.base / "profiles"
+        self.codex = self.base / "codex"
+        self.profiles.mkdir()
+        self.codex.mkdir()
+        self.env = patch.dict(os.environ, {"CODEX_PROFILE_SYNC_CONFIG": str(self.base / "config")})
+        self.env.start()
+        self.window = MainWindow(Settings(str(self.profiles), str(self.codex), False), app_icon())
+        self.window.timer.stop()
+        self.window.refresh_timer.stop()
+
+    def tearDown(self):
+        self.window.tray.hide()
+        self.window.hide()
+        self.window.deleteLater()
+        self.app.processEvents()
+        self.env.stop()
+        self.temp.cleanup()
+
+    def wait_for_worker(self):
+        deadline = time.monotonic() + 10
+        while self.window.busy and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertFalse(self.window.busy, "background operation did not finish")
+
+    def test_add_switch_tray_and_sync_through_ui(self):
+        raw = json.dumps({"tokens": {"account_id": "demo-account"},
+                          "last_refresh": "2026-11-08T10:00:00Z"})
+
+        def fill_dialog():
+            dialog = QApplication.activeModalWidget()
+            self.assertIsInstance(dialog, AddDialog)
+            dialog.name.setText("工作账号")
+            dialog.auth.setPlainText(raw)
+            dialog.validate()
+
+        QTimer.singleShot(0, fill_dialog)
+        self.window.add_button.click()
+        self.wait_for_worker()
+        self.assertTrue((self.profiles / "工作账号.json").exists())
+        self.assertEqual(self.window.table.rowCount(), 1)
+        self.window.table.selectRow(0)
+        self.window.switch_button.click()
+        self.wait_for_worker()
+        self.assertEqual((self.codex / "auth.json").read_text(), raw)
+        self.assertEqual(self.window.table.item(0, 3).text(), "当前账号")
+        menu = self.window.tray.contextMenu()
+        profile_action = next(a for a in menu.actions() if a.text() == "工作账号")
+        self.assertTrue(profile_action.isChecked())
+        profile_action.trigger()
+        self.wait_for_worker()
+        newer = json.loads(raw)
+        newer["last_refresh"] = "2026-11-08T11:00:00Z"
+        (self.codex / "auth.json").write_text(json.dumps(newer))
+        self.window.sync_button.click()
+        self.wait_for_worker()
+        self.assertEqual(json.loads((self.profiles / "工作账号.json").read_text()), newer)
+
+    def test_settings_round_trip_through_dialog(self):
+        def fill_dialog():
+            dialog = QApplication.activeModalWidget()
+            self.assertIsInstance(dialog, SettingsDialog)
+            dialog.startup.setChecked(False)
+            dialog.validate()
+
+        with patch("app.set_autostart") as autostart:
+            QTimer.singleShot(0, fill_dialog)
+            self.window.configure()
+            self.wait_for_worker()
+            autostart.assert_called_once_with(False)
+        self.assertEqual(Settings.load(), self.window.settings)
+        self.assertEqual(self.window.timer.interval(), 300000)
+        self.window.timer.stop()
+
+    def test_repair_button_restores_projects_without_scanning_offline_share(self):
+        from project_state import ACCOUNT_STATE, STATE_FILE
+        state = {ACCOUNT_STATE: {"owner": "current", "inactive": {
+            "old": {"atoms": {}, "globals": {"local-projects": {
+                "p": {"id": "p", "name": "工作项目", "rootPaths": ["G:/work"]}}}}}}}
+        (self.codex / STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        with patch("project_state.ensure_codex_closed"), patch.object(
+                self.window.store, "snapshot", side_effect=AssertionError("must stay local")):
+            self.window.repair_button.click()
+            self.wait_for_worker()
+        self.assertIn("已恢复 1", self.window.status.text())
+        self.assertEqual(json.loads((self.codex / STATE_FILE).read_bytes())["local-projects"]["p"]["name"], "工作项目")
+
+    def test_repair_error_is_visible(self):
+        from core import SyncError
+        with patch.object(self.window.store, "repair_projects", side_effect=SyncError("请先退出 Codex")), patch(
+                "app.QMessageBox.warning") as warning:
+            self.window.repair_button.click()
+            self.wait_for_worker()
+        self.assertIn("请先退出", self.window.status.text())
+        warning.assert_called_once()
+
+    def test_settings_accepts_ssh_directory_and_saves_url(self):
+        dialog = SettingsDialog(self.window.settings)
+        dialog.sync.setText("ssh://test@server:2222/data/profiles")
+        dialog.validate()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(dialog.value().sync_dir, "ssh://test@server:2222/data/profiles")
+        dialog.value().save()
+        self.assertEqual(Settings.load().sync_dir, dialog.value().sync_dir)
+
+    def test_settings_rejects_ssh_codex_root_and_password_url(self):
+        dialog = SettingsDialog(self.window.settings)
+        dialog.root.setText("ssh://server/codex")
+        dialog.validate()
+        self.assertIn("此设备", dialog.error.text())
+        self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        dialog.root.setText(str(self.codex))
+        dialog.sync.setText("ssh://user:secret@server/profiles")
+        dialog.validate()
+        self.assertIn("不能包含密码", dialog.error.text())
+        self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+
+if __name__ == "__main__":
+    unittest.main()

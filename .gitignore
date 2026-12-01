@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+wheelhouse/
+
+# Local profiles use arbitrary JSON filenames, including account names.
+*.[jJ][sS][oO][nN]
+*.[jJ][sS][oO][nN].*
+*.jsonl
+
+# Local Codex state, backups, credentials, and temporary files
+.codex/
+.codex-profile-sync-backups/
+.codex-profile-sync.lock/
+.codex-sync-*.tmp
+.ssh/
+.env
+.env.*
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.pem
+*.key
+*.ppk
+id_rsa*
+id_ed25519*
