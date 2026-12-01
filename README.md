@@ -28,6 +28,12 @@ Profile JSON files contain plaintext login credentials, including access and ref
 
 For SFTP, use an address such as `ssh://user@host:22/home/user/CodexProfiles`. Verify the SSH host fingerprint and add it to your system's `known_hosts` before connecting. See the [Chinese guide](README.zh-CN.md#ssh-远端目录) for SSH aliases and troubleshooting.
 
+### Reconnect a Mac to an SMB share
+
+After upgrading, connect to the original share in Finder and save its mounted folder once in **Profile sync directory**. When Finder later reconnects the same server, share, and SMB user under a different path such as `/Volumes/home-1`, the app finds it automatically. Click **Sync now** or wait for the next scheduled sync. Keep **Codex root** pointed at the folder Codex actually uses on this Mac.
+
+For a NAS that routinely disconnects idle mounts, use its SFTP address as the profile sync directory if the server supports it. The app opens a connection for each operation, so Finder does not need to keep a share mounted.
+
 ## Build from source
 
 Use Python 3.12 and run these commands in a virtual environment on the target platform:

@@ -83,6 +83,8 @@ def app_icon():
 class SettingsDialog(QDialog):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
+        self.original = settings
+        self.sync_reselected = False
         self.setWindowTitle(tr("目录与启动设置"))
         self.resize(640, 300)
         layout = QVBoxLayout(self)
@@ -128,6 +130,8 @@ class SettingsDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, tr("选择本地或已挂载的目录"), "" if is_ssh_path(field.text()) else field.text())
         if folder:
             field.setText(folder)
+            if field is self.sync:
+                self.sync_reselected = True
 
     def validate(self):
         if not self.sync.text().strip() or not self.root.text().strip():
@@ -154,8 +158,10 @@ class SettingsDialog(QDialog):
         self.accept()
 
     def value(self):
-        return Settings(self.sync.text().strip(), self.root.text().strip(), self.startup.isChecked(),
-                        self.language.currentData())
+        sync_dir = self.sync.text().strip()
+        smb_id = self.original.sync_smb_id if sync_dir == self.original.sync_dir and not self.sync_reselected else None
+        return Settings(sync_dir, self.root.text().strip(), self.startup.isChecked(),
+                        self.language.currentData(), smb_id)
 
 
 class AddDialog(QDialog):
@@ -201,7 +207,7 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.language = ui_language(settings.language)
         set_language(self.language)
-        self.store = Store(settings.sync_dir, settings.codex_root) if settings.sync_dir else None
+        self.store = Store(settings.sync_dir, settings.codex_root, settings.sync_smb_id) if settings.sync_dir else None
         self.busy = False
         self.profiles = []
         self.pending_settings = None
@@ -490,7 +496,10 @@ class MainWindow(QMainWindow):
             return
         candidate = dialog.value()
         old, current_store = self.settings, self.store
+        if current_store is not None and candidate.sync_dir == old.sync_dir and not dialog.sync_reselected:
+            candidate.sync_smb_id = current_store.sync_smb_id
         language_only = (current_store is not None and candidate.language != old.language
+                         and not dialog.sync_reselected
                          and (candidate.sync_dir, candidate.codex_root, candidate.autostart)
                          == (old.sync_dir, old.codex_root, old.autostart))
         self.set_busy(True)
@@ -500,9 +509,10 @@ class MainWindow(QMainWindow):
             if language_only:
                 candidate.save()
                 return current_store, True
-            store = Store(candidate.sync_dir, candidate.codex_root)
+            store = Store(candidate.sync_dir, candidate.codex_root, candidate.sync_smb_id)
             with store.locked():
                 pass
+            candidate.sync_smb_id = store.sync_smb_id
             # Saving settings first means failure to register startup remains reviewable.
             # Roll settings back if registration fails.
             candidate.save()

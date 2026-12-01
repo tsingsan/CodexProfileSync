@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -30,6 +31,7 @@ class Settings:
     codex_root: str = ""
     autostart: bool = True
     language: str = "system"
+    sync_smb_id: str | None = None
 
     def __post_init__(self):
         if not self.codex_root:
@@ -46,6 +48,9 @@ class Settings:
                     or not isinstance(data.get("codex_root"), str)
                     or not isinstance(data.get("autostart"), bool)
                     or data.get("language", "system") not in LANGUAGES):
+                raise ValueError()
+            share = data.get("sync_smb_id")
+            if share is not None and (not isinstance(share, str) or not re.fullmatch("[0-9a-f]{64}", share)):
                 raise ValueError()
             return cls(**data)
         except (ValueError, TypeError):

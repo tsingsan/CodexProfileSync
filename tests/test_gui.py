@@ -151,9 +151,19 @@ class GuiTests(unittest.TestCase):
                                     "autostart": settings.autostart}), encoding="utf-8")
         preference = Settings.load().language
         self.assertEqual(preference, "system")
+        self.assertIsNone(Settings.load().sync_smb_id)
         self.assertEqual(resolve_language(preference, "zh-Hans-CN"), "zh-CN")
         self.assertEqual(resolve_language(preference, "en-GB"), "en")
         self.assertEqual(resolve_language(preference, "fr-FR"), "en")
+
+    def test_saving_sync_directory_remembers_verified_smb_share(self):
+        share_id = "a" * 64
+        self.window.store.sync_smb_id = share_id
+        with patch("app.set_autostart"):
+            QTimer.singleShot(0, lambda: QApplication.activeModalWidget().validate())
+            self.window.settings_button.click()
+            self.wait_for_worker()
+        self.assertEqual(Settings.load().sync_smb_id, share_id)
 
     def test_repair_button_restores_projects_without_scanning_offline_share(self):
         from project_state import ACCOUNT_STATE, STATE_FILE

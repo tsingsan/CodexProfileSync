@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import sys
 import tempfile
 import time
 import unicodedata
@@ -166,7 +167,7 @@ def profile_name(name: str) -> str:
 
 
 class Store:
-    def __init__(self, sync_dir: str, codex_root: str):
+    def __init__(self, sync_dir: str, codex_root: str, sync_smb_id: str | None = None):
         from ssh_storage import SFTPStorage, is_ssh_path
         self.remote = SFTPStorage(sync_dir) if is_ssh_path(sync_dir) else None
         if "://" in sync_dir and self.remote is None:
@@ -174,10 +175,17 @@ class Store:
         if "://" in codex_root or not Path(codex_root).expanduser().is_absolute():
             raise SyncError(tr("Codex 根目录需为此设备上的绝对路径"))
         self.directory = self.remote.directory if self.remote else Path(sync_dir).expanduser().absolute()
+        if sys.platform == "darwin" and not self.remote:
+            self.directory = Path(os.path.abspath(self.directory))
         self.root = Path(codex_root).expanduser().absolute()
         if not self.remote and os.path.normcase(str(self.directory)) == os.path.normcase(str(self.root)):
             raise SyncError(tr("同步目录与 Codex 根目录需要分别设置"))
         self.local = self.root / "auth.json"
+        self.sync_smb_id = sync_smb_id
+        self._using_volume_path = False
+        self._macos_volume = (sys.platform == "darwin" and not self.remote
+                              and self.directory.is_relative_to("/Volumes")
+                              and self.directory != Path("/Volumes"))
 
     def check_directories(self):
         with self.connected():
@@ -207,6 +215,20 @@ class Store:
         if self.remote:
             with self.remote.connected():
                 yield
+        elif self._macos_volume and not self._using_volume_path:
+            from macos_mounts import resolve_directory
+            original = self.directory
+            try:
+                directory, identity = resolve_directory(original, self.sync_smb_id)
+            except ValueError as error:
+                raise SyncError(str(error)) from None
+            self.directory, self.sync_smb_id = directory, identity
+            self._using_volume_path = True
+            try:
+                yield
+            finally:
+                self.directory = original
+                self._using_volume_path = False
         else:
             yield
 
