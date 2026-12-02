@@ -82,7 +82,7 @@ class CLITests(unittest.TestCase):
 FAKE_APP_SERVER = """
 import json, os, pathlib, sys
 
-assert pathlib.Path.cwd() == pathlib.Path(os.environ["CODEX_HOME"])
+assert pathlib.Path.cwd().samefile(os.environ["CODEX_HOME"])
 assert not pathlib.Path("auth.json").exists()
 assert "OPENAI_API_KEY" not in os.environ
 
