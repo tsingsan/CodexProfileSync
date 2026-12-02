@@ -52,7 +52,15 @@ jobs:
           }
 
       - name: Build executable
-        run: python build.py
+        shell: pwsh
+        run: |
+          python -u build.py 2>&1 | Tee-Object -Variable buildOutput
+          if ($LASTEXITCODE -ne 0) {
+            $details = ($buildOutput | Select-Object -Last 36) -join "`n"
+            $details = $details.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error::$details"
+            exit 1
+          }
 
       - name: Prepare Windows package
         if: runner.os == 'Windows'

@@ -34,7 +34,7 @@ def check_ssh_dependency():
         load_paramiko()
     except SyncError as error:
         if sys.stderr is not None:
-            print(error, file=sys.stderr)
+            print(f"{error}\n{error.__context__}", file=sys.stderr)
         return 1
     return 0
 

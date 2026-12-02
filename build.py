@@ -39,4 +39,5 @@ executables = (
     else (dist / "CodexProfileSync.app/Contents/MacOS/CodexProfileSync", dist / "codex-profile-sync")
 )
 for executable in executables:
+    print(f"Checking bundled SSH dependencies in {executable.name}", flush=True)
     subprocess.run([str(executable), "--check-ssh-dependency"], cwd=root, check=True, timeout=30)
