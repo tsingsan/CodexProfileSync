@@ -68,4 +68,12 @@ python build.py
 
 Windows produces `dist/CodexProfileSync.exe` and `dist/codex-profile-sync.exe`. macOS produces `dist/CodexProfileSync.app` and `dist/codex-profile-sync`. To run the desktop app directly from source after installing the dependencies, use `python app.py`.
 
+On Intel Macs, rebuild `cryptography` with static OpenSSL after installing the dependencies and before running `build.py`. This avoids a conflict with the OpenSSL shared libraries bundled with Python. [Cryptography build instructions](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)
+
+```sh
+brew install openssl@3 rust
+OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
+  python -m pip install --no-cache-dir --no-binary cryptography --force-reinstall --no-deps cryptography
+```
+
 [Desktop builds](https://github.com/tsingsan/CodexProfileSync/actions/workflows/build.yml) runs the tests and packages all three targets on pushes to `main` and on manual runs. On a version tag such as `v0.1.0`, it publishes the packages and checksums to GitHub Releases after every build passes. Tests use synthetic credentials.

@@ -132,6 +132,14 @@ python3 -m venv .venv
 
 在 macOS 上执行以下命令可以从源码生成 `.app`。
 
+Intel Mac 在打包前需要重新安装静态链接 OpenSSL 的 `cryptography`，避免与 Python 自带的 OpenSSL 动态库冲突。 [Cryptography 官方构建说明](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)
+
+```sh
+brew install openssl@3 rust
+OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
+  .venv/bin/python -m pip install --no-cache-dir --no-binary cryptography --force-reinstall --no-deps cryptography
+```
+
 ```sh
 .venv/bin/python -m pip install pyinstaller==6.19.0
 .venv/bin/python build.py
