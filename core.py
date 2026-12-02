@@ -23,6 +23,14 @@ class SyncError(Exception):
     pass
 
 
+def operation_error(error: SyncError | OSError) -> str:
+    if isinstance(error, SyncError):
+        return str(error)
+    # Avoid displaying arbitrary exception text that might contain credentials.
+    code = getattr(error, "winerror", None) or error.errno
+    return tr("目录或文件访问失败（系统错误 {code}）。请检查权限、网络连接及 SMB 挂载状态", code=code)
+
+
 def no_duplicate_keys(pairs):
     result = {}
     for key, value in pairs:
@@ -268,11 +276,9 @@ class Store:
                 invalid.append({"name": path.stem, "reason": tr("读取文件失败，系统错误 {code}", code=code)})
         return profiles, invalid
 
-    def snapshot(self):
-        profiles, invalid = self.scan()
-        local_id, local_issue = None, ""
+    def local_auth(self):
         try:
-            local_id = read_auth(self.local).account_id
+            return read_auth(self.local), ""
         except FileNotFoundError:
             local_issue = tr("Codex 根目录中还没有 auth.json，可选择一个 Profile 切换")
         except SyncError as error:
@@ -280,6 +286,12 @@ class Store:
         except OSError as error:
             code = getattr(error, "winerror", None) or error.errno
             local_issue = tr("本地 auth.json 无法读取，系统错误 {code}", code=code)
+        return None, local_issue
+
+    def snapshot(self):
+        profiles, invalid = self.scan()
+        local, local_issue = self.local_auth()
+        local_id = local.account_id if local else None
         return {"profiles": [{"name": path.stem, "filename": path.name,
                               "account_id": auth.account_id,
                               "refresh": auth.refreshed.isoformat() if auth.refreshed else None,

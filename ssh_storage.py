@@ -5,6 +5,7 @@ import errno
 import getpass
 import socket
 import stat
+import sys
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -15,6 +16,27 @@ from core import SyncError, current_bytes
 from i18n import tr
 
 SSH_TIMEOUT = 15
+
+
+def load_paramiko():
+    try:
+        import paramiko
+    except (ImportError, OSError):
+        message = ("此安装包无法加载 SSH 组件，请换用修复后的安装包"
+                   if getattr(sys, "frozen", False)
+                   else "缺少 SSH 依赖，请安装 requirements.txt 中的 paramiko 后重试")
+        raise SyncError(tr(message)) from None
+    return paramiko
+
+
+def check_ssh_dependency():
+    try:
+        load_paramiko()
+    except SyncError as error:
+        if sys.stderr is not None:
+            print(error, file=sys.stderr)
+        return 1
+    return 0
 
 
 def is_ssh_path(value: str) -> bool:
@@ -66,10 +88,7 @@ class SFTPStorage:
         if self.sftp is not None:
             yield
             return
-        try:
-            import paramiko
-        except ImportError:
-            raise SyncError(tr("缺少 SSH 依赖，请安装 requirements.txt 中的 paramiko 后重试")) from None
+        paramiko = load_paramiko()
         client = paramiko.SSHClient()
         try:
             config = {}

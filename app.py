@@ -17,18 +17,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from core import Auth, Store, SyncError
+from core import Auth, Store, SyncError, operation_error
 from i18n import resolve_language, set_language, tr
 from settings import Settings, config_directory, set_autostart
-from ssh_storage import SSHTarget, is_ssh_path
-
-
-def operation_error(error: SyncError | OSError) -> str:
-    if isinstance(error, SyncError):
-        return str(error)
-    # Never include file contents or arbitrary exception text in UI logs.
-    code = getattr(error, "winerror", None) or error.errno
-    return tr("目录或文件访问失败（系统错误 {code}）。请检查权限、网络连接及 SMB 挂载状态", code=code)
+from ssh_storage import SSHTarget, check_ssh_dependency, is_ssh_path
 
 
 class Worker(QObject):
@@ -563,6 +555,8 @@ QMenu::item:selected { background: #dbeafe; }
 
 
 def main():
+    if sys.argv[1:] == ["--check-ssh-dependency"]:
+        return check_ssh_dependency()
     app = QApplication(sys.argv)
     app.setApplicationName("CodexProfileSync")
     set_language(ui_language("system"))

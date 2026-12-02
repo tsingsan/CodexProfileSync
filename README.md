@@ -28,6 +28,22 @@ The sync status tells you whether it updated local `auth.json` or only files in 
 
 If local projects are missing after an account switch, fully quit Codex and use **Restore local projects**. The app backs up the local project state before updating it.
 
+## Command line
+
+Use the same settings and profiles as the desktop app. Configure the profile sync directory in **Settings** first.
+
+```sh
+codex-profile-sync list
+codex-profile-sync list --quota
+codex-profile-sync switch "Work"
+```
+
+`list` shows the available profile filenames. An asterisk marks a profile matching the active account. `switch` accepts the profile name or exact filename shown by `list`. Fully quit Codex before switching, then reopen it.
+
+`list --quota` requires the official `codex` executable on `PATH`. It reads the remaining percentage and local reset time for each profile's 5-hour and weekly Codex limits when available. It uses the saved access token through the [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) without refreshing credentials. If a token is rejected, update the Codex sign-in and sync the profile. A failed quota request leaves the other profiles visible and returns a nonzero exit status.
+
+On Windows, download `codex-profile-sync-windows-x64.exe` and run it from PowerShell, for example `.\codex-profile-sync-windows-x64.exe list`. The macOS ZIP includes `codex-profile-sync`, which you can run as `./codex-profile-sync list` from the extracted folder. From source, run `python cli.py list` after installing dependencies.
+
 ## Credential storage
 
 Profile JSON files contain plaintext login credentials, including access and refresh tokens. Keep the profile directory, Codex root, and local backups outside the source repository. Restrict access to any SMB or SSH storage you use.
@@ -50,6 +66,6 @@ python -m unittest discover -s tests -v
 python build.py
 ```
 
-Windows produces `dist/CodexProfileSync.exe`. macOS produces `dist/CodexProfileSync.app`. To run directly from source after installing the dependencies, use `python app.py`.
+Windows produces `dist/CodexProfileSync.exe` and `dist/codex-profile-sync.exe`. macOS produces `dist/CodexProfileSync.app` and `dist/codex-profile-sync`. To run the desktop app directly from source after installing the dependencies, use `python app.py`.
 
 [Desktop builds](https://github.com/tsingsan/CodexProfileSync/actions/workflows/build.yml) runs the tests and packages all three targets on pushes to `main` and on manual runs. On a version tag such as `v0.1.0`, it publishes the packages and checksums to GitHub Releases after every build passes. Tests use synthetic credentials.

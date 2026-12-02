@@ -58,11 +58,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $name = 'CodexProfileSync-windows-x64.exe'
           New-Item -ItemType Directory -Path packages | Out-Null
-          Copy-Item -LiteralPath dist/CodexProfileSync.exe -Destination "packages/$name"
-          $checksum = (Get-FileHash -LiteralPath "packages/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText((Join-Path $PWD "packages/$name.sha256"), "$checksum  $name`n")
+          & dist/codex-profile-sync.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $binaries = @{
+            'CodexProfileSync.exe' = 'CodexProfileSync-windows-x64.exe'
+            'codex-profile-sync.exe' = 'codex-profile-sync-windows-x64.exe'
+          }
+          foreach ($binary in $binaries.GetEnumerator()) {
+            $name = $binary.Value
+            Copy-Item -LiteralPath "dist/$($binary.Key)" -Destination "packages/$name"
+            $checksum = (Get-FileHash -LiteralPath "packages/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            [IO.File]::WriteAllText((Join-Path $PWD "packages/$name.sha256"), "$checksum  $name`n")
+          }
 
       - name: Prepare macOS package
         if: runner.os == 'macOS'
@@ -74,10 +82,15 @@ jobs:
           if [[ "$PLATFORM" == macos-arm64 ]]; then expected_arch=arm64; fi
           bundle=dist/CodexProfileSync.app
           test "$(lipo -archs "$bundle/Contents/MacOS/CodexProfileSync")" = "$expected_arch"
+          test "$(lipo -archs dist/codex-profile-sync)" = "$expected_arch"
           plutil -lint "$bundle/Contents/Info.plist"
+          dist/codex-profile-sync --help
           mkdir packages
           name="CodexProfileSync-${PLATFORM}.zip"
-          ditto -c -k --sequesterRsrc --keepParent "$bundle" "packages/$name"
+          stage="$(mktemp -d)"
+          ditto "$bundle" "$stage/CodexProfileSync.app"
+          install -m 755 dist/codex-profile-sync "$stage/codex-profile-sync"
+          ditto -c -k --sequesterRsrc "$stage" "packages/$name"
           cd packages
           shasum -a 256 "$name" > "$name.sha256"
 
@@ -113,6 +126,7 @@ jobs:
         shell: bash
         run: |
           sha256sum --strict --check CodexProfileSync-windows-x64.exe.sha256 \
+            codex-profile-sync-windows-x64.exe.sha256 \
             CodexProfileSync-macos-arm64.zip.sha256 CodexProfileSync-macos-x64.zip.sha256
 
       - name: Publish the version
@@ -125,7 +139,8 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
-            --notes "Choose Windows x64, macOS Apple Silicon (arm64), or macOS Intel (x64). The Windows executable is unsigned. The macOS apps are ad hoc signed and are not Apple notarized. Each download has a SHA-256 checksum." \
+            --notes "Windows x64 has separate desktop and CLI downloads. Each macOS ZIP contains the desktop app and CLI. The Windows executables are unsigned. The macOS builds are ad hoc signed and are not Apple notarized. Each download has a SHA-256 checksum." \
             CodexProfileSync-windows-x64.exe CodexProfileSync-windows-x64.exe.sha256 \
+            codex-profile-sync-windows-x64.exe codex-profile-sync-windows-x64.exe.sha256 \
             CodexProfileSync-macos-arm64.zip CodexProfileSync-macos-arm64.zip.sha256 \
             CodexProfileSync-macos-x64.zip CodexProfileSync-macos-x64.zip.sha256

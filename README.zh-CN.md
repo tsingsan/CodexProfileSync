@@ -21,6 +21,22 @@ Windows / macOS 多账号凭据同步托盘程序。使用 Python 3.12 与 PySid
 
 请先把 EXE 放到准备长期使用的位置，再保存开机启动设置。移动 EXE 后，重新保存设置以更新启动路径。
 
+## 命令行
+
+CLI 与桌面应用共用设置和 Profile。首次使用前，请先在桌面应用的「设置」中选择 Profile 同步目录。
+
+```sh
+codex-profile-sync list
+codex-profile-sync list --quota
+codex-profile-sync switch "Work"
+```
+
+`list` 列出可用的 Profile 文件名，`*` 表示与本机当前账号匹配。`switch` 接受 Profile 名称或 `list` 显示的完整文件名。切换前请完全退出 Codex，切换后再打开。
+
+`list --quota` 需要已安装官方 Codex CLI，且能从 `PATH` 找到 `codex`。它通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) 显示每个 Profile 的 5 小时和 1 周剩余百分比及重置时间。查询使用 Profile 已保存的访问令牌，不会刷新凭据。若令牌被拒绝，请在 Codex 中更新登录后同步 Profile。单个 Profile 查询失败时仍会列出其他 Profile，并返回非零退出码。
+
+Windows 下载 `codex-profile-sync-windows-x64.exe` 后，可在 PowerShell 中运行 `.\codex-profile-sync-windows-x64.exe list`。macOS ZIP 内附 `codex-profile-sync`，在解压后的目录运行 `./codex-profile-sync list`。从源码运行时，安装依赖后执行 `python cli.py list`。
+
 ## 同步规则
 
 启动时和每 5 分钟自动同步一次，另有「立即同步」按钮。列表每 30 秒刷新一次，以发现其他设备添加的 Profile。
@@ -121,9 +137,9 @@ python3 -m venv .venv
 .venv/bin/python build.py
 ```
 
-输出为 `dist/CodexProfileSync.app`，放到稳定位置后运行并设置开机启动。macOS 自启动使用用户的 `~/Library/LaunchAgents/local.codexprofilesync.agent.plist`，下次登录生效。Windows 使用当前用户的注册表 Run 项，无需管理员权限。
+输出为 `dist/CodexProfileSync.app` 和 `dist/codex-profile-sync`。将 App 放到稳定位置后运行并设置开机启动。macOS 自启动使用用户的 `~/Library/LaunchAgents/local.codexprofilesync.agent.plist`，下次登录生效。Windows 使用当前用户的注册表 Run 项，无需管理员权限。
 
-Windows 从源码打包同样先创建虚拟环境并安装依赖，再执行 `python build.py`，输出单文件 EXE。打包脚本会在源码旁创建 `build/` 和 `dist/`。
+Windows 从源码打包同样先创建虚拟环境并安装依赖，再执行 `python build.py`，输出 `dist/CodexProfileSync.exe` 和 `dist/codex-profile-sync.exe`。
 
 [Desktop builds](https://github.com/tsingsan/CodexProfileSync/actions/workflows/build.yml) 会在推送 `main` 时自动测试并构建 Windows x64、Apple Silicon 和 Intel Mac。推送形如 `v0.1.0` 的版本标签后，三个构建全部通过才会发布 Release。
 
