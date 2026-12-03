@@ -37,6 +37,15 @@ jobs:
           python-version: '3.12'
           architecture: ${{ matrix.architecture }}
 
+      - name: Verify release version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = python -c "from version import VERSION; print(VERSION)"
+          if ($LASTEXITCODE -ne 0 -or "v$version" -cne $env:GITHUB_REF_NAME) {
+            throw "Update version.py to match the release tag."
+          }
+
       - name: Build Intel Mac cryptography with static OpenSSL
         if: matrix.platform == 'macos-x64'
         shell: bash

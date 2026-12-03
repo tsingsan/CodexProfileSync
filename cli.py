@@ -9,16 +9,8 @@ from core import Store, SyncError, operation_error
 from i18n import resolve_language, set_language, tr
 from settings import Settings
 from ssh_storage import check_ssh_dependency
-
-
-def format_window(window):
-    if window is None:
-        return tr("暂无数据")
-    remaining, resets = window
-    value = f"{remaining:g}%"
-    if resets is not None:
-        value += f" ({tr('重置于 {time}', time=resets.isoformat(sep=' ', timespec='minutes'))})"
-    return value
+from updater import available_update, install_update, update_log
+from version import VERSION
 
 
 def list_profiles(store, with_quota):
@@ -33,7 +25,7 @@ def list_profiles(store, with_quota):
         return 0
     executable, quota_error = None, ""
     if with_quota:
-        from quota import codex_executable, read_quota
+        from quota import FIVE_HOURS, ONE_WEEK, codex_executable, format_window, read_quota
         try:
             executable = codex_executable()
         except SyncError as error:
@@ -47,8 +39,8 @@ def list_profiles(store, with_quota):
             try:
                 windows = read_quota(executable, auth)
                 label += "  " + tr("5 小时剩余 {short} · 1 周剩余 {weekly}",
-                                    short=format_window(windows.get(300)),
-                                    weekly=format_window(windows.get(10080)))
+                                    short=format_window(windows.get(FIVE_HOURS)),
+                                    weekly=format_window(windows.get(ONE_WEEK)))
             except SyncError as error:
                 label += "  " + tr("额度查询失败：{error}", error=error)
                 failed = True
@@ -74,11 +66,14 @@ def main(argv=None):
     if argv == ["--check-ssh-dependency"]:
         return check_ssh_dependency()
     parser = argparse.ArgumentParser(prog="codex-profile-sync", description="Manage Codex profiles.")
+    parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="List profiles. * marks the active account.")
     listing.add_argument("--quota", action="store_true", help="Show remaining 5-hour and weekly quota.")
     switch = commands.add_parser("switch", help="Switch to a profile after quitting Codex.")
     switch.add_argument("profile", help="Profile name or exact filename from list.")
+    update = commands.add_parser("update", help="Check GitHub and install an available update.")
+    update.add_argument("--check", action="store_true", help="Check the version without downloading.")
     args = parser.parse_args(argv)
 
     system_language = locale.getlocale()[0] or "en"
@@ -86,6 +81,18 @@ def main(argv=None):
     try:
         settings = Settings.load()
         set_language(resolve_language(settings.language, system_language))
+        if args.command == "update":
+            tag = available_update()
+            if tag is None:
+                print(tr("已是最新版本（{version}）", version=VERSION))
+                return 0
+            print(tr("发现新版本 {tag}（当前 {version}）", tag=tag, version=VERSION), flush=True)
+            if not args.check:
+                if install_update(tag, "cli"):
+                    print(tr("下载已验证，程序退出后安装。若未完成，请查看 {path}", path=update_log()))
+                else:
+                    print(tr("更新已安装"))
+            return 0
         if not settings.sync_dir:
             raise SyncError(tr("请先在 Codex Profile Sync 的设置中选择 Profile 同步目录"))
         store = Store(settings.sync_dir, settings.codex_root, settings.sync_smb_id)

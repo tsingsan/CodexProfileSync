@@ -288,8 +288,8 @@ class Store:
             local_issue = tr("本地 auth.json 无法读取，系统错误 {code}", code=code)
         return None, local_issue
 
-    def snapshot(self):
-        profiles, invalid = self.scan()
+    def snapshot(self, *, scanned=None):
+        profiles, invalid = self.scan() if scanned is None else scanned
         local, local_issue = self.local_auth()
         local_id = local.account_id if local else None
         return {"profiles": [{"name": path.stem, "filename": path.name,

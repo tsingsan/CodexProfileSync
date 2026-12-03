@@ -14,7 +14,7 @@ from cli import main
 from core import Auth, SyncError
 from i18n import set_language
 from project_state import ACCOUNT_STATE, STATE_FILE
-from quota import read_quota
+from quota import codex_executable, read_quota
 from settings import Settings
 from test_core import auth
 
@@ -119,6 +119,21 @@ assert not sys.stdin.readline()
 
 
 class QuotaTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows desktop installation layout")
+    def test_find_desktop_runtime_without_codex_on_path(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
+            "LOCALAPPDATA": root, "CODEX_CLI_PATH": ""
+        }), patch("quota.os.get_exec_path", return_value=[]):
+            bin_dir = Path(root) / "OpenAI" / "Codex" / "bin"
+            older = bin_dir / "first" / "codex.exe"
+            newer = bin_dir / "second" / "codex.exe"
+            for index, path in enumerate((older, newer)):
+                path.parent.mkdir(parents=True)
+                path.touch()
+                os.utime(path, (1700000000 + index, 1700000000 + index))
+            (bin_dir / "incomplete").mkdir()
+            self.assertEqual(Path(codex_executable()), newer)
+
     def query(self, scenario):
         set_language("en")
         profile = Auth.parse(json.dumps({"tokens": {

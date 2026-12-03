@@ -18,13 +18,51 @@ from i18n import tr
 
 QUERY_TIMEOUT = 20
 MAX_REPLY_BYTES = 1024 * 1024
+FIVE_HOURS = 5 * 60
+ONE_WEEK = 7 * 24 * 60
 
 
 def codex_executable():
-    for directory in map(Path, os.get_exec_path()):
+    override = Path(os.environ.get("CODEX_CLI_PATH", ""))
+    if override.is_absolute() and (executable := shutil.which(str(override))):
+        return executable
+
+    directories = os.get_exec_path()
+    if sys.platform == "darwin":
+        # Finder does not inherit the interactive shell's PATH.
+        directories.extend(("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local/bin")))
+    for directory in map(Path, directories):
         if directory.is_absolute() and (executable := shutil.which(str(directory / "codex"))):
             return executable
-    raise SyncError(tr("查额度需要安装官方 Codex CLI，并将 codex 加入 PATH"))
+
+    if executable := desktop_codex_executable():
+        return executable
+    raise SyncError(tr("找不到 Codex 程序，请安装 Codex，或将 CODEX_CLI_PATH 设为程序的完整路径"))
+
+
+def desktop_codex_executable():
+    if sys.platform == "win32":
+        local_app_data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
+        if not local_app_data.is_absolute():
+            return None
+        runtime = local_app_data / "OpenAI/Codex/bin"
+        # Desktop updates create versioned directories. Use the newest available
+        # executable without relying on a particular version directory name.
+        candidates = []
+        for path in runtime.glob("*/codex.exe"):
+            try:
+                if executable := shutil.which(str(path)):
+                    candidates.append((path.stat().st_mtime_ns, executable))
+            except OSError:
+                continue
+        return max(candidates)[1] if candidates else None
+    if sys.platform == "darwin":
+        for directory in (Path("/Applications"), Path.home() / "Applications"):
+            for relative in ("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                             "Codex.app/Contents/Resources/codex"):
+                if executable := shutil.which(str(directory / relative)):
+                    return executable
+    return None
 
 
 def rate_limit_windows(result):
@@ -43,7 +81,7 @@ def rate_limit_windows(result):
         if not isinstance(window, dict):
             continue
         duration, used = window.get("windowDurationMins"), window.get("usedPercent")
-        if duration not in (300, 10080) or type(used) not in (int, float) or not 0 <= used:
+        if duration not in (FIVE_HOURS, ONE_WEEK) or type(used) not in (int, float) or not 0 <= used:
             continue
         resets = window.get("resetsAt")
         try:
@@ -52,6 +90,18 @@ def rate_limit_windows(result):
             reset_time = None
         windows[duration] = (max(0, 100 - used), reset_time)
     return windows
+
+
+def format_window(window, *, multiline=False):
+    if window is None:
+        return tr("暂无数据")
+    remaining, resets = window
+    value = f"{remaining:g}%"
+    if resets is None:
+        return value
+    timestamp = resets.strftime("%Y-%m-%d %H:%M") if multiline else resets.isoformat(sep=" ", timespec="minutes")
+    reset = tr("重置于 {time}", time=timestamp)
+    return f"{value}\n{reset}" if multiline else f"{value} ({reset})"
 
 
 class AppServer:
@@ -165,7 +215,10 @@ def read_quota(executable: str, auth: Auth):
 def start_app_server(command, home, env):
     options = dict(cwd=home, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                    stderr=subprocess.DEVNULL)
-    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+    if sys.platform != "win32":
+        return subprocess.Popen(command, **options)
+    options["creationflags"] = subprocess.CREATE_NO_WINDOW
+    if not getattr(sys, "frozen", False):
         return subprocess.Popen(command, **options)
     # The PyInstaller bootloader's DLL directory should not be inherited by Codex.
     import ctypes

@@ -26,6 +26,8 @@ The app syncs at startup and every five minutes. It matches profiles by account 
 
 The sync status tells you whether it updated local `auth.json` or only files in the sync directory. If Codex still reports an expired login after the local file is up to date, fully quit and reopen Codex to reload the current account.
 
+Select **Refresh quotas** to see each profile’s 5-hour and weekly remaining percentages and local reset times. Quota checks use the official Codex executable without refreshing credentials.
+
 If local projects are missing after an account switch, fully quit Codex and use **Restore local projects**. The app backs up the local project state before updating it.
 
 ## Command line
@@ -40,9 +42,13 @@ codex-profile-sync switch "Work"
 
 `list` shows the available profile filenames. An asterisk marks a profile matching the active account. `switch` accepts the profile name or exact filename shown by `list`. Fully quit Codex before switching, then reopen it.
 
-`list --quota` requires the official `codex` executable on `PATH`. It reads the remaining percentage and local reset time for each profile's 5-hour and weekly Codex limits when available. It uses the saved access token through the [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) without refreshing credentials. If a token is rejected, update the Codex sign-in and sync the profile. A failed quota request leaves the other profiles visible and returns a nonzero exit status.
+`list --quota` and **Refresh quotas** look for the official Codex executable on `PATH` and in standard desktop installation locations. You can set `CODEX_CLI_PATH` to the full path for a custom installation. `list --quota` reads the remaining percentage and local reset time for each profile's 5-hour and weekly limits through the [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt). If a token is rejected, update the Codex sign-in and sync the profile. A failed quota request leaves the other profiles visible and returns a nonzero exit status.
 
 On Windows, download `codex-profile-sync-windows-x64.exe` and run it from PowerShell, for example `.\codex-profile-sync-windows-x64.exe list`. The macOS ZIP includes `codex-profile-sync`, which you can run as `./codex-profile-sync list` from the extracted folder. From source, run `python cli.py list` after installing dependencies.
+
+## Update
+
+Select **Check for updates** in the desktop app, or run `codex-profile-sync update` in the terminal. The updater downloads the matching package from GitHub Releases, verifies its SHA-256 checksum, and installs it in place. Run `codex-profile-sync update --check` to check the version without downloading. Update the desktop app and command-line executable separately. Automatic installation requires a packaged build in a folder writable by your user.
 
 ## Credential storage
 
@@ -77,3 +83,5 @@ OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
 ```
 
 [Desktop builds](https://github.com/tsingsan/CodexProfileSync/actions/workflows/build.yml) runs the tests and packages all three targets on pushes to `main` and on manual runs. On a version tag such as `v0.1.0`, it publishes the packages and checksums to GitHub Releases after every build passes. Tests use synthetic credentials.
+
+Set `VERSION` in `version.py` to match the release tag before publishing. The two executables use this version to check for updates.

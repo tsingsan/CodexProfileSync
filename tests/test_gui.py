@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,8 +13,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from app import AddDialog, MainWindow, SettingsDialog, app_icon
+from core import SyncError
 from i18n import resolve_language, set_language
 from settings import Settings
 
@@ -118,6 +120,55 @@ class GuiTests(unittest.TestCase):
         self.assertIn("更新本机 auth.json", self.window.status.text())
         self.assertIn("完全退出 Codex 后重新打开", self.window.status.text())
         self.assertIn("列表刷新失败", self.window.notice.text())
+
+    def test_refresh_quota_shows_both_windows_and_keeps_results_on_list_refresh(self):
+        raw = json.dumps({"tokens": {"account_id": "demo", "access_token": "fake-access"}})
+        (self.profiles / "Work.json").write_text(raw, encoding="utf-8")
+        (self.codex / "auth.json").write_text(raw, encoding="utf-8")
+        zone = timezone(timedelta(hours=8))
+        short_reset = datetime(2026, 12, 3, 15, 30, tzinfo=zone)
+        weekly_reset = datetime(2026, 12, 9, 8, 0, tzinfo=zone)
+        with patch("app.codex_executable", return_value="fake-codex"), patch(
+            "app.read_quota", return_value={300: (72, short_reset), 10080: (38, weekly_reset)}
+        ) as query:
+            self.window.quota_button.click()
+            self.assertFalse(self.window.quota_button.isEnabled())
+            self.wait_for_worker()
+            self.window.refresh_button.click()
+            self.wait_for_worker()
+        query.assert_called_once()
+        self.assertEqual(self.window.table.item(0, 4).text(), "72%\n重置于 2026-12-03 15:30")
+        self.assertEqual(self.window.table.item(0, 5).text(), "38%\n重置于 2026-12-09 08:00")
+        self.assertIn("+08:00", self.window.table.item(0, 4).toolTip())
+        self.assertEqual((self.codex / "auth.json").read_text(encoding="utf-8"), raw)
+        self.assertEqual((self.profiles / "Work.json").read_text(encoding="utf-8"), raw)
+
+    def test_quota_failure_is_shown_on_the_affected_profile_only(self):
+        for name in ("Personal", "Work"):
+            (self.profiles / f"{name}.json").write_text(
+                json.dumps({"tokens": {"account_id": name}}), encoding="utf-8")
+        with patch("app.codex_executable", return_value="fake-codex"), patch(
+            "app.read_quota", side_effect=[SyncError("测试凭据已过期"), {300: (0, None)}]
+        ):
+            self.window.quota_button.click()
+            self.wait_for_worker()
+        self.assertEqual(self.window.table.item(0, 4).text(), "查询失败")
+        self.assertEqual(self.window.table.item(0, 4).toolTip(), "测试凭据已过期")
+        self.assertEqual(self.window.table.item(1, 4).text(), "0%")
+        self.assertEqual(self.window.table.item(1, 5).text(), "暂无数据")
+        self.assertIn("1 个 Profile 查询额度失败", self.window.status.text())
+
+    def test_update_button_works_without_profile_storage_and_waits_for_confirmation(self):
+        self.window.store = None
+        with patch("app.available_update", return_value="v9.0.0") as check, patch(
+            "app.QMessageBox.question", return_value=QMessageBox.StandardButton.No
+        ) as confirm, patch("app.install_update") as install:
+            self.window.update_button.click()
+            self.wait_for_worker()
+        check.assert_called_once_with()
+        confirm.assert_called_once()
+        install.assert_not_called()
+        self.assertIn("v9.0.0", self.window.status.text())
 
     def test_language_setting_applies_without_connecting_and_localizes_worker_output(self):
         def choose_language():

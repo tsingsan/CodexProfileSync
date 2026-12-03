@@ -19,8 +19,11 @@ from PySide6.QtWidgets import (
 
 from core import Auth, Store, SyncError, operation_error
 from i18n import resolve_language, set_language, tr
+from quota import FIVE_HOURS, ONE_WEEK, codex_executable, format_window, read_quota
 from settings import Settings, config_directory, set_autostart
 from ssh_storage import SSHTarget, check_ssh_dependency, is_ssh_path
+from updater import available_update, install_update, update_log
+from version import VERSION
 
 
 class Worker(QObject):
@@ -55,6 +58,24 @@ class Worker(QObject):
 def ui_language(preference):
     system = QLocale.system()
     return resolve_language(preference, next(iter(system.uiLanguages()), system.name()))
+
+
+def fetch_profile_quotas(store):
+    scanned = store.scan()
+    profiles, _ = scanned
+    snapshot = store.snapshot(scanned=scanned)
+    if not profiles:
+        return {}, snapshot
+    executable = codex_executable()
+    results = {}
+    for path, auth in profiles:
+        stamp = auth.refreshed.isoformat() if auth.refreshed else None
+        key = (path.name, auth.account_id, stamp)
+        try:
+            results[key] = read_quota(executable, auth), ""
+        except SyncError as error:
+            results[key] = {}, str(error)
+    return results, snapshot
 
 
 def app_icon():
@@ -202,10 +223,11 @@ class MainWindow(QMainWindow):
         self.store = Store(settings.sync_dir, settings.codex_root, settings.sync_smb_id) if settings.sync_dir else None
         self.busy = False
         self.profiles = []
+        self.profile_quotas = {}
         self.pending_settings = None
-        self.setWindowTitle("Codex Profile Sync")
+        self.setWindowTitle(f"Codex Profile Sync {VERSION}")
         self.setWindowIcon(icon)
-        self.resize(920, 610)
+        self.resize(1140, 610)
         self.worker = Worker()
         self.worker.finished.connect(self.completed)
         central = QWidget()
@@ -234,23 +256,30 @@ class MainWindow(QMainWindow):
         self.sync_button.clicked.connect(lambda: self.perform("sync"))
         self.refresh_button = QPushButton()
         self.refresh_button.clicked.connect(lambda: self.perform("scan"))
+        self.quota_button = QPushButton()
+        self.quota_button.setEnabled(self.store is not None)
+        self.quota_button.clicked.connect(lambda: self.perform("quota"))
         self.repair_button = QPushButton()
         self.repair_button.clicked.connect(lambda: self.perform("repair"))
         self.settings_button = QPushButton()
         self.settings_button.clicked.connect(self.configure)
-        for button in (self.add_button, self.switch_button, self.sync_button, self.refresh_button, self.repair_button):
+        self.update_button = QPushButton()
+        self.update_button.clicked.connect(lambda: self.perform("check_update"))
+        for button in (self.add_button, self.switch_button, self.sync_button, self.refresh_button,
+                       self.quota_button, self.repair_button):
             toolbar.addWidget(button)
         toolbar.addStretch()
+        toolbar.addWidget(self.update_button)
         toolbar.addWidget(self.settings_button)
         layout.addLayout(toolbar)
-        self.table = QTableWidget(0, 4)
+        self.table = QTableWidget(0, 6)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setAlternatingRowColors(True)
-        self.table.cellDoubleClicked.connect(lambda *_: self.switch_selected())
+        self.table.cellDoubleClicked.connect(self.profile_double_clicked)
         layout.addWidget(self.table)
         self.notice = QLabel()
         self.notice.setWordWrap(True)
@@ -287,10 +316,14 @@ class MainWindow(QMainWindow):
         self.switch_button.setToolTip(tr("请先完全退出 Codex；切换时会保留此设备上的本机项目"))
         self.sync_button.setText(tr("立即同步"))
         self.refresh_button.setText(tr("刷新列表"))
+        self.quota_button.setText(tr("刷新额度"))
+        self.quota_button.setToolTip(tr("查询所有 Profile 的 Codex 额度"))
         self.repair_button.setText(tr("恢复本机项目"))
         self.repair_button.setToolTip(tr("先完全退出 Codex，再从旧账号快照恢复此设备上的项目；操作前自动备份"))
         self.settings_button.setText(tr("设置"))
-        self.table.setHorizontalHeaderLabels(["Profile", tr("账号 ID"), tr("最后刷新时间"), tr("状态")])
+        self.update_button.setText(tr("检查更新"))
+        self.table.setHorizontalHeaderLabels(["Profile", tr("账号 ID"), tr("最后刷新时间"), tr("状态"),
+                                              tr("5 小时剩余"), tr("1 周剩余")])
         self.footer.setText(tr("每 5 分钟同步 · 关闭窗口后驻留托盘 · 通过托盘菜单退出")
                             if self.tray_available else tr("当前系统托盘不可用，关闭窗口会退出程序"))
         self.update_paths()
@@ -344,6 +377,9 @@ class MainWindow(QMainWindow):
         settings = menu.addAction(tr("设置"))
         settings.setEnabled(not self.busy)
         settings.triggered.connect(self.configure)
+        update = menu.addAction(tr("检查更新"))
+        update.setEnabled(not self.busy)
+        update.triggered.connect(lambda: self.perform("check_update"))
         menu.addSeparator()
         menu.addAction(tr("退出")).triggered.connect(self.quit_app)
         self.tray.setContextMenu(menu)
@@ -354,12 +390,27 @@ class MainWindow(QMainWindow):
         self.busy = busy
         for button in (self.add_button, self.switch_button, self.sync_button, self.refresh_button, self.repair_button, self.settings_button):
             button.setEnabled(not busy)
+        self.quota_button.setEnabled(not busy and self.store is not None)
+        self.update_button.setEnabled(not busy)
         self.rebuild_menu()
 
     def perform(self, kind, payload=None):
-        if self.busy or self.store is None:
+        if self.busy:
+            return
+        if kind in ("check_update", "install_update"):
+            self.set_busy(True)
+            self.status.setText(tr("正在检查 GitHub 更新…") if kind == "check_update"
+                                else tr("正在下载并校验更新…"))
+            self.worker.submit(kind, available_update if kind == "check_update"
+                               else lambda: install_update(payload, "desktop"))
+            return
+        if self.store is None:
             return
         self.set_busy(True)
+        if kind == "quota":
+            self.status.setText(tr("正在查询 Codex 额度…"))
+            self.worker.submit(kind, lambda store=self.store: fetch_profile_quotas(store))
+            return
         if kind != "scan":
             self.status.setText(tr("正在处理…"))
         store = self.store
@@ -387,6 +438,24 @@ class MainWindow(QMainWindow):
 
     def completed(self, kind, result, error):
         self.set_busy(False)
+        if kind in ("check_update", "install_update"):
+            self.update_completed(kind, result, error)
+            return
+        if kind == "quota":
+            if error:
+                message = tr("额度查询失败：{error}", error=error)
+            else:
+                self.profile_quotas, snapshot = result
+                self.apply_snapshot(snapshot)
+                failed = sum(bool(reason) for _, reason in self.profile_quotas.values())
+                if not self.profile_quotas:
+                    message = tr("没有可用的 Profile")
+                elif failed:
+                    message = tr("{count} 个 Profile 查询额度失败，悬停查看原因", count=failed)
+                else:
+                    message = tr("额度已刷新")
+            self.status.setText(f"{datetime.now():%H:%M:%S}  {message}")
+            return
         if error:
             self.status.setText(f"{datetime.now():%H:%M:%S}  {error}")
             if kind == "settings":
@@ -405,7 +474,13 @@ class MainWindow(QMainWindow):
         if kind == "settings":
             candidate = self.pending_settings
             store, language_only = result
+            previous = self.settings
             self.settings, self.store, self.pending_settings = candidate, store, None
+            if (candidate.sync_dir, candidate.codex_root, candidate.sync_smb_id) != (
+                    previous.sync_dir, previous.codex_root, previous.sync_smb_id):
+                self.profile_quotas.clear()
+                self.render_profiles()
+            self.quota_button.setEnabled(store is not None)
             language = ui_language(candidate.language)
             if language != self.language:
                 self.language = language
@@ -424,6 +499,40 @@ class MainWindow(QMainWindow):
             self.status.setText(f"{datetime.now():%H:%M:%S}  {message}")
             self.notice.setText(list_issue)
             return
+        self.apply_snapshot(snapshot)
+        if message:
+            self.status.setText(f"{datetime.now():%H:%M:%S}  {message}")
+        if snapshot["invalid"] and not self.profiles and not message:
+            self.status.setText(tr("发现 {count} 个文件未能加载，请查看上方的具体原因",
+                                   count=len(snapshot["invalid"])))
+        if kind == "switch":
+            self.tray.showMessage("Codex Profile Sync", message, QSystemTrayIcon.MessageIcon.Information, 2500)
+
+    def update_completed(self, kind, tag, error):
+        title = tr("检查更新")
+        if error:
+            self.status.setText(error)
+            QMessageBox.warning(self, title, error)
+        elif kind == "install_update":
+            self.status.setText(tr("下载已验证，程序退出后安装。若未完成，请查看 {path}", path=update_log()))
+            self.quit_app()
+        elif tag is None:
+            message = tr("已是最新版本（{version}）", version=VERSION)
+            self.status.setText(message)
+            QMessageBox.information(self, title, message)
+        else:
+            message = tr("发现新版本 {tag}（当前 {version}）", tag=tag, version=VERSION)
+            self.status.setText(message)
+            self.set_busy(True)
+            try:
+                answer = QMessageBox.question(self, title, message + "\n\n" + tr("下载并安装更新？安装后会重新打开桌面版。"),
+                                              defaultButton=QMessageBox.StandardButton.No)
+            finally:
+                self.set_busy(False)
+            if answer == QMessageBox.StandardButton.Yes:
+                self.perform("install_update", tag)
+
+    def apply_snapshot(self, snapshot):
         self.profiles = snapshot["profiles"]
         self.render_profiles()
         warnings = []
@@ -434,13 +543,6 @@ class MainWindow(QMainWindow):
             warnings.extend(f"{entry['name']}.json — {entry['reason']}"
                             for entry in snapshot["invalid_details"])
         self.notice.setText("\n".join(warnings))
-        if message:
-            self.status.setText(f"{datetime.now():%H:%M:%S}  {message}")
-        if snapshot["invalid"] and not self.profiles and not message:
-            self.status.setText(tr("发现 {count} 个文件未能加载，请查看上方的具体原因",
-                                   count=len(snapshot["invalid"])))
-        if kind == "switch":
-            self.tray.showMessage("Codex Profile Sync", message, QSystemTrayIcon.MessageIcon.Information, 2500)
         self.rebuild_menu()
 
     def render_profiles(self):
@@ -457,12 +559,30 @@ class MainWindow(QMainWindow):
                 item.setToolTip(value)
                 item.setData(Qt.ItemDataRole.UserRole, profile["filename"])
                 self.table.setItem(row, column, item)
+            key = (profile["filename"], profile["account_id"], profile["refresh"])
+            quota = self.profile_quotas.get(key)
+            windows, reason = quota if quota is not None else ({}, "")
+            for column, duration in ((4, FIVE_HOURS), (5, ONE_WEEK)):
+                if reason:
+                    value = tr("查询失败")
+                elif quota is None:
+                    value = "—"
+                else:
+                    value = format_window(windows.get(duration), multiline=True)
+                item = QTableWidgetItem(value)
+                item.setToolTip(format_window(windows[duration]) if duration in windows else reason or value)
+                self.table.setItem(row, column, item)
             if profile["filename"] == selected_name:
                 self.table.selectRow(row)
+        self.table.resizeRowsToContents()
         if not self.profiles:
             self.status.setText(tr("同步目录中尚无有效 Profile，点击「添加 Profile」导入账号"))
         current = [p["name"] for p in self.profiles if p["current"]]
         self.tray.setToolTip("Codex Profile Sync" + (" · " + " / ".join(current) if current else ""))
+
+    def profile_double_clicked(self, _row, column):
+        if column < 4:
+            self.switch_selected()
 
     def add_profile(self):
         dialog = AddDialog(self)

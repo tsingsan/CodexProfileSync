@@ -21,6 +21,8 @@ Windows / macOS 多账号凭据同步托盘程序。使用 Python 3.12 与 PySid
 
 请先把 EXE 放到准备长期使用的位置，再保存开机启动设置。移动 EXE 后，重新保存设置以更新启动路径。
 
+点击「刷新额度」可查看各 Profile 的 5 小时及 1 周剩余百分比和本地重置时间。查询使用官方 Codex 程序，只读取额度，不会刷新登录凭据。
+
 ## 命令行
 
 CLI 与桌面应用共用设置和 Profile。首次使用前，请先在桌面应用的「设置」中选择 Profile 同步目录。
@@ -33,9 +35,13 @@ codex-profile-sync switch "Work"
 
 `list` 列出可用的 Profile 文件名，`*` 表示与本机当前账号匹配。`switch` 接受 Profile 名称或 `list` 显示的完整文件名。切换前请完全退出 Codex，切换后再打开。
 
-`list --quota` 需要已安装官方 Codex CLI，且能从 `PATH` 找到 `codex`。它通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) 显示每个 Profile 的 5 小时和 1 周剩余百分比及重置时间。查询使用 Profile 已保存的访问令牌，不会刷新凭据。若令牌被拒绝，请在 Codex 中更新登录后同步 Profile。单个 Profile 查询失败时仍会列出其他 Profile，并返回非零退出码。
+`list --quota` 和「刷新额度」会在 `PATH` 和常见桌面安装位置查找官方 Codex 程序。自定义安装可将 `CODEX_CLI_PATH` 设为程序的完整路径。`list --quota` 通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) 显示每个 Profile 的 5 小时和 1 周剩余百分比及重置时间。若令牌被拒绝，请在 Codex 中更新登录后同步 Profile。单个 Profile 查询失败时仍会列出其他 Profile，并返回非零退出码。
 
 Windows 下载 `codex-profile-sync-windows-x64.exe` 后，可在 PowerShell 中运行 `.\codex-profile-sync-windows-x64.exe list`。macOS ZIP 内附 `codex-profile-sync`，在解压后的目录运行 `./codex-profile-sync list`。从源码运行时，安装依赖后执行 `python cli.py list`。
+
+## 检查更新
+
+在桌面版点击「检查更新」，或在终端运行 `codex-profile-sync update`。程序会从 GitHub Releases 下载对应安装包，验证 SHA-256 后原地替换。`codex-profile-sync update --check` 只检查版本。桌面版和 CLI 分别更新。自动安装需要使用打包版，且你的账号需要有安装目录的写入权限。
 
 ## 同步规则
 
@@ -150,6 +156,8 @@ OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
 Windows 从源码打包同样先创建虚拟环境并安装依赖，再执行 `python build.py`，输出 `dist/CodexProfileSync.exe` 和 `dist/codex-profile-sync.exe`。
 
 [Desktop builds](https://github.com/tsingsan/CodexProfileSync/actions/workflows/build.yml) 会在推送 `main` 时自动测试并构建 Windows x64、Apple Silicon 和 Intel Mac。推送形如 `v0.1.0` 的版本标签后，三个构建全部通过才会发布 Release。
+
+发布前请更新 `version.py` 中的 `VERSION`，使它与版本标签一致。桌面版和 CLI 会用该版本号检查更新。
 
 ## 设置与测试
 
